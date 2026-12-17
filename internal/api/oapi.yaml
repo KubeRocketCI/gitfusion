@@ -116,7 +116,7 @@ paths:
         - name: project
           in: query
           required: true
-          description: Project path (e.g., "epmd-edp/temp/sk-test")
+          description: Project path (e.g., "KubeRocketCI/temp/sk-test")
           schema:
             type: string
         - name: ref
@@ -205,7 +205,7 @@ paths:
         - name: project
           in: query
           required: true
-          description: Project path (e.g., "epmd-edp/temp/sk-test")
+          description: Project path (e.g., "KubeRocketCI/temp/sk-test")
           schema:
             type: string
         - name: ref

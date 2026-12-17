@@ -558,7 +558,7 @@ type ListPipelinesParams struct {
 	// GitServer The Git server name.
 	GitServer GitServerParam `form:"gitServer" json:"gitServer"`
 
-	// Project Project path (e.g., "epmd-edp/temp/sk-test")
+	// Project Project path (e.g., "KubeRocketCI/temp/sk-test")
 	Project string `form:"project" json:"project"`
 
 	// Ref Filter by branch/tag ref
@@ -622,7 +622,7 @@ type TriggerPipelineParams struct {
 	// GitServer The Git server name.
 	GitServer GitServerParam `form:"gitServer" json:"gitServer"`
 
-	// Project Project path (e.g., "epmd-edp/temp/sk-test")
+	// Project Project path (e.g., "KubeRocketCI/temp/sk-test")
 	Project string `form:"project" json:"project"`
 
 	// Ref Branch/tag/commit (e.g., "main")
