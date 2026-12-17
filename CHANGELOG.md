@@ -2,8 +2,8 @@
 ## [Unreleased]
 
 
-<a name="v0.8.0"></a>
-## v0.8.0 - 2026-11-04
+<a name="v0.8.1"></a>
+## v0.8.1 - 2026-11-16
 ### Features
 
 - add CRAP quality gate to make test and move to Go 1.26
@@ -26,6 +26,7 @@
 
 ### Bug Fixes
 
+- Bump golang.org/x/net to v0.62.0
 - check provider support before reading GitServer credentials
 - list the token user's private GitHub repositories
 - reject unknown state and status query values
@@ -102,4 +103,4 @@
 - Add GitHub Copilot configuration and assistance tools ([#17](https://github.com/KubeRocketCI/gitfusion/issues/17))
 
 
-[Unreleased]: https://github.com/KubeRocketCI/gitfusion/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/KubeRocketCI/gitfusion/compare/v0.8.1...HEAD
