@@ -15,6 +15,7 @@ import (
 type managerCaches struct {
 	repositories  *sturdyc.Client[[]models.Repository]
 	organizations *sturdyc.Client[[]models.Organization]
+	githubOrgs    *sturdyc.Client[[]models.Organization]
 	branches      *sturdyc.Client[[]models.Branch]
 	pullRequests  *sturdyc.Client[models.PullRequestsResponse]
 	pipelines     *sturdyc.Client[models.PipelinesResponse]
@@ -26,6 +27,7 @@ func newManagerCaches() managerCaches {
 	return managerCaches{
 		repositories:  NewRepositoryCache(),
 		organizations: NewOrganizationCache(),
+		githubOrgs:    NewGitHubOrganizationCache(),
 		branches:      NewBranchCache(),
 		pullRequests:  NewPullRequestCache(),
 		pipelines:     NewPipelineCache(),
@@ -36,7 +38,8 @@ func newManagerCaches() managerCaches {
 
 func (c managerCaches) manager() *Manager {
 	return NewManager(
-		c.repositories, c.organizations, c.branches, c.pullRequests, c.pipelines, c.pipelineJobs, c.jobTraces,
+		c.repositories, []*sturdyc.Client[[]models.Organization]{c.organizations, c.githubOrgs},
+		c.branches, c.pullRequests, c.pipelines, c.pipelineJobs, c.jobTraces,
 	)
 }
 
@@ -61,6 +64,11 @@ func (c managerCaches) entries() []cacheEntry {
 			name: "organizations",
 			set:  func() { c.organizations.Set("k", []models.Organization{{Name: "acme"}}) },
 			held: func() bool { return found(c.organizations.Get("k")) },
+		},
+		{
+			name: "github organizations",
+			set:  func() { c.githubOrgs.Set("k", []models.Organization{{Name: "acme"}}) },
+			held: func() bool { return found(c.githubOrgs.Get("k")) },
 		},
 		{
 			name: "branches",
@@ -120,7 +128,7 @@ func TestManager_InvalidateCacheClearsOnlyTheEndpointCaches(t *testing.T) {
 		cleared  []string
 	}{
 		{endpoint: models.Repositories, cleared: []string{"repositories"}},
-		{endpoint: models.Organizations, cleared: []string{"organizations"}},
+		{endpoint: models.Organizations, cleared: []string{"organizations", "github organizations"}},
 		{endpoint: models.Branches, cleared: []string{"branches"}},
 		{endpoint: models.Pullrequests, cleared: []string{"pullrequests"}},
 		{

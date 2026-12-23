@@ -3,14 +3,12 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,12 +112,12 @@ func gitHubRepo(id int64, name, owner string) map[string]any {
 	}
 }
 
-func publicRepository(id, name, owner string) models.Repository {
+func publicRepository(id, name string) models.Repository {
 	return models.Repository{
 		Id:         id,
 		Name:       name,
-		Owner:      ptr(owner),
-		Url:        ptr("https://github.com/" + owner + "/" + name),
+		Owner:      ptr("acme"),
+		Url:        ptr("https://github.com/acme/" + name),
 		Visibility: ptr(models.RepositoryVisibilityPublic),
 	}
 }
@@ -246,28 +244,6 @@ func TestGitHubProviderGetRepositorySecondaryRateLimited(t *testing.T) {
 	assert.ErrorAs(t, err, &abuseErr)
 }
 
-func TestGitHubProviderListRepositoriesForOrganization(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /orgs/acme", func(w http.ResponseWriter, _ *http.Request) {
-		writeGitHubJSON(t, w, http.StatusOK, map[string]any{"login": "acme"})
-	})
-	mux.HandleFunc("GET /orgs/acme/repos", pagedGitHubHandler(t,
-		[]any{gitHubRepo(1, "api", "acme"), gitHubRepo(2, "web", "acme")},
-		[]any{gitHubRepo(3, "docs", "acme")},
-	))
-
-	provider := newGitHubTestServer(t, mux)
-
-	got, err := provider.ListRepositories(context.Background(), "acme", krci.GitServerSettings{}, models.ListOptions{})
-
-	require.NoError(t, err)
-	assert.Equal(t, []models.Repository{
-		publicRepository("1", "api", "acme"),
-		publicRepository("2", "web", "acme"),
-		publicRepository("3", "docs", "acme"),
-	}, got)
-}
-
 type requestRecorder struct {
 	mu   sync.Mutex
 	uris []string
@@ -297,200 +273,248 @@ func privateGitHubRepo(id int64, name, owner string) map[string]any {
 	return repo
 }
 
-// Token user: jdoe (currentGitHubUserHandler).
-func TestGitHubProviderListRepositoriesForUser(t *testing.T) {
-	ownRepositories := []models.Repository{
-		publicRepository("1", "Dotfiles", "jdoe"),
+func TestGitHubProviderListInstallationRepositories(t *testing.T) {
+	var recorder requestRecorder
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /installation/repositories", recorder.wrap(pagedGitHubHandler(t,
+		installationRepositories(gitHubRepo(1, "api", "acme")),
+		installationRepositories(gitHubRepo(2, "web", "acme"), privateGitHubRepo(3, "docs", "acme")),
+	)))
+
+	provider := newGitHubTestServer(t, mux)
+
+	got, err := provider.ListInstallationRepositories(context.Background(), krci.GitServerSettings{})
+
+	require.NoError(t, err)
+	assert.Equal(t, []models.Repository{
+		publicRepository("1", "api"),
+		publicRepository("2", "web"),
 		{
 			Id:         "3",
-			Name:       "old-dotfiles",
-			Owner:      ptr("jdoe"),
-			Url:        ptr("https://github.com/jdoe/old-dotfiles"),
+			Name:       "docs",
+			Owner:      ptr("acme"),
+			Url:        ptr("https://github.com/acme/docs"),
 			Visibility: ptr(models.RepositoryVisibilityPrivate),
 		},
-	}
+	}, got)
+	assert.Equal(t, []string{
+		"/installation/repositories?per_page=100",
+		"/installation/repositories?page=2&per_page=100",
+	}, recorder.requests())
+}
 
-	otherUserRequests := []string{
-		"/user",
-		"/users/octocat/repos?per_page=100",
-		"/users/octocat/repos?page=2&per_page=100",
-	}
-	otherUserRepositories := []models.Repository{
-		publicRepository("11", "dotfiles", "octocat"),
-		publicRepository("13", "dotfiles-legacy", "octocat"),
-	}
-
-	tests := []struct {
-		name             string
-		owner            string
-		currentUserError int
-		wantRequests     []string
-		want             []models.Repository
-	}{
-		{
-			name:         "other user",
-			owner:        "octocat",
-			wantRequests: otherUserRequests,
-			want:         otherUserRepositories,
-		},
-		{
-			name:             "other user, current user lookup unauthorized",
-			owner:            "octocat",
-			currentUserError: http.StatusUnauthorized,
-			wantRequests:     otherUserRequests,
-			want:             otherUserRepositories,
-		},
-		{
-			name:             "other user, current user lookup forbidden",
-			owner:            "octocat",
-			currentUserError: http.StatusForbidden,
-			wantRequests:     otherUserRequests,
-			want:             otherUserRepositories,
-		},
-		{
-			name:  "token user",
-			owner: "jdoe",
-			wantRequests: []string{
-				"/user",
-				"/user/repos?affiliation=owner&per_page=100",
-				"/user/repos?affiliation=owner&page=2&per_page=100",
-			},
-			want: ownRepositories,
-		},
-		{
-			name:  "token user in another letter case",
-			owner: "JDoe",
-			wantRequests: []string{
-				"/user",
-				"/user/repos?affiliation=owner&per_page=100",
-				"/user/repos?affiliation=owner&page=2&per_page=100",
-			},
-			want: ownRepositories,
-		},
-	}
-
-	for _, tt := range tests {
+func TestGitHubProviderListInstallationRepositoriesErrors(t *testing.T) {
+	for _, tt := range gitHubErrorCases("failed to list installation repositories") {
 		t.Run(tt.name, func(t *testing.T) {
-			var recorder requestRecorder
-
-			currentUser := currentGitHubUserHandler(t)
-			if tt.currentUserError != 0 {
-				currentUser = gitHubErrorHandler(t, tt.currentUserError)
-			}
-
 			mux := http.NewServeMux()
-			mux.HandleFunc("GET /orgs/{owner}", gitHubErrorHandler(t, http.StatusNotFound))
-			mux.HandleFunc("GET /user", recorder.wrap(currentUser))
-			mux.HandleFunc("GET /users/octocat/repos", recorder.wrap(pagedGitHubHandler(t,
-				[]any{gitHubRepo(11, "dotfiles", "octocat"), gitHubRepo(12, "hello-world", "octocat")},
-				[]any{gitHubRepo(13, "dotfiles-legacy", "octocat")},
-			)))
-			mux.HandleFunc("GET /user/repos", recorder.wrap(pagedGitHubHandler(t,
-				[]any{gitHubRepo(1, "Dotfiles", "jdoe"), gitHubRepo(2, "blog", "jdoe")},
-				[]any{privateGitHubRepo(3, "old-dotfiles", "jdoe")},
-			)))
+			mux.HandleFunc("GET /installation/repositories", gitHubErrorHandler(t, tt.status))
 
 			provider := newGitHubTestServer(t, mux)
 
-			got, err := provider.ListRepositories(
-				context.Background(),
-				tt.owner,
-				krci.GitServerSettings{},
-				models.ListOptions{Name: ptr("dotfiles")},
-			)
+			got, err := provider.ListInstallationRepositories(context.Background(), krci.GitServerSettings{})
 
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantRequests, recorder.requests())
+			assert.Nil(t, got)
+			assertGitHubError(t, err, tt)
 		})
 	}
 }
 
-// 401 and 403 on GET /user: TestGitHubProviderListRepositoriesForUser.
-func TestGitHubProviderListRepositoriesErrors(t *testing.T) {
-	isUnauthorized := func(tc gitHubErrorCase) bool { return errors.Is(tc.wantErrIs, gferrors.ErrUnauthorized) }
+func TestGitHubProviderCallsGitServerAPIURL(t *testing.T) {
+	var recorder requestRecorder
 
-	endpoints := []struct {
-		name    string
-		owner   string
-		failing string
-		cases   []gitHubErrorCase
-	}{
-		{
-			name:    "current user",
-			owner:   "octocat",
-			failing: "GET /user",
-			cases:   slices.DeleteFunc(gitHubErrorCases("failed to get current user"), isUnauthorized),
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/installation/repositories", recorder.wrap(
+		func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+			writeGitHubJSON(t, w, http.StatusOK, installationRepositories(gitHubRepo(1, "api", "acme")))
 		},
-		{
-			name:    "user repositories",
-			owner:   "octocat",
-			failing: "GET /users/octocat/repos",
-			cases:   gitHubErrorCases("failed to list repositories for org octocat"),
-		},
-		{
-			name:    "token user repositories",
-			owner:   "jdoe",
-			failing: "GET /user/repos",
-			cases:   gitHubErrorCases("failed to list repositories for org jdoe"),
-		},
-	}
+	))
 
-	for _, endpoint := range endpoints {
-		for _, tt := range endpoint.cases {
-			t.Run(endpoint.name+"/"+tt.name, func(t *testing.T) {
-				mux := http.NewServeMux()
-				route := func(pattern string, handler http.HandlerFunc) {
-					if pattern == endpoint.failing {
-						handler = gitHubErrorHandler(t, tt.status)
-					}
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
 
-					mux.HandleFunc(pattern, handler)
-				}
+	got, err := NewGitHubProvider().ListInstallationRepositories(
+		context.Background(),
+		krci.GitServerSettings{Url: server.URL + "/api/v3", Token: "test-token"},
+	)
 
-				mux.HandleFunc("GET /orgs/{owner}", gitHubErrorHandler(t, http.StatusNotFound))
-				route("GET /user", currentGitHubUserHandler(t))
-				route("GET /users/octocat/repos", pagedGitHubHandler(t, []any{gitHubRepo(11, "dotfiles", "octocat")}))
-				route("GET /user/repos", pagedGitHubHandler(t, []any{gitHubRepo(1, "Dotfiles", "jdoe")}))
-
-				provider := newGitHubTestServer(t, mux)
-
-				got, err := provider.ListRepositories(
-					context.Background(), endpoint.owner, krci.GitServerSettings{}, models.ListOptions{},
-				)
-
-				assert.Nil(t, got)
-				assertGitHubError(t, err, tt)
-			})
-		}
-	}
+	require.NoError(t, err)
+	assert.Equal(t, []models.Repository{publicRepository("1", "api")}, got)
+	assert.Equal(t, []string{"/api/v3/installation/repositories?per_page=100"}, recorder.requests())
 }
 
-// Only a 404 on the organization lookup falls back to the user listing; any other lookup error fails the list.
-func TestGitHubProviderListRepositoriesOrganizationLookupErrors(t *testing.T) {
-	tests := slices.DeleteFunc(
-		gitHubErrorCases("failed to list repositories for org acme"),
-		func(tc gitHubErrorCase) bool { return tc.status == http.StatusNotFound },
+func TestGitHubProviderRefusesRedirectToAnotherHost(t *testing.T) {
+	var authorization []string
+
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = append(authorization, r.Header.Get("Authorization"))
+
+		writeGitHubJSON(t, w, http.StatusOK, installationRepositories())
+	}))
+	t.Cleanup(other.Close)
+
+	gitServer := httptest.NewServer(http.RedirectHandler(other.URL+"/login", http.StatusFound))
+	t.Cleanup(gitServer.Close)
+
+	got, err := NewGitHubProvider().ListInstallationRepositories(
+		context.Background(),
+		krci.GitServerSettings{Url: gitServer.URL + "/api/v3", Token: "test-token"},
 	)
+
+	assert.Nil(t, got)
+	assert.ErrorContains(t, err, "redirect to another host")
+	assert.Empty(t, authorization, "requests that reached the other host")
+}
+
+func TestGitHubProviderFollowsRedirectOnTheSameHost(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /repos/acme/old", http.RedirectHandler("/repositories/1", http.StatusMovedPermanently))
+	mux.HandleFunc("GET /repositories/1", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		writeGitHubJSON(t, w, http.StatusOK, gitHubRepo(1, "new", "acme"))
+	})
+	mux.Handle("GET /repos/acme/loop", http.RedirectHandler("/repos/acme/loop", http.StatusFound))
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	provider := NewGitHubProvider()
+	settings := krci.GitServerSettings{Url: server.URL, Token: "test-token"}
+
+	got, err := provider.GetRepository(context.Background(), "acme", "old", settings)
+
+	require.NoError(t, err)
+	assert.Equal(t, "new", got.Name)
+
+	_, err = provider.GetRepository(context.Background(), "acme", "loop", settings)
+
+	assert.ErrorContains(t, err, "stopped after 10 redirects")
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The transport is a fake: local test servers cannot have these host names, or share a host and port across
+// http and https.
+func TestGitHubProviderRedirectSchemeAndPort(t *testing.T) {
+	tests := []struct {
+		name     string
+		apiURL   string
+		location string
+		followed bool
+		refusal  string
+	}{
+		{
+			name:   "https to http",
+			apiURL: "https://ghe.example.com", location: "http://ghe.example.com/x",
+			refusal: "redirect from https to http",
+		},
+		{
+			name:   "https to http on the same port",
+			apiURL: "https://ghe.example.com:8443", location: "http://ghe.example.com:8443/x",
+			refusal: "redirect from https to http",
+		},
+		{
+			name:   "another host",
+			apiURL: "https://ghe.example.com", location: "https://login.example.com/x",
+			refusal: "redirect to another host or port: https://login.example.com",
+		},
+		{
+			name:   "upper-case host",
+			apiURL: "https://ghe.example.com", location: "https://GHE.example.com/x", followed: true,
+		},
+		{
+			name:   "https default port added",
+			apiURL: "https://ghe.example.com", location: "https://ghe.example.com:443/x", followed: true,
+		},
+		{
+			name:   "https default port dropped",
+			apiURL: "https://ghe.example.com:443", location: "https://ghe.example.com/x", followed: true,
+		},
+		{
+			name:   "http default port added",
+			apiURL: "http://ghe.example.com", location: "http://ghe.example.com:80/x", followed: true,
+		},
+	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var userListCalls atomic.Int32
+			var requested []string
 
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /orgs/acme", gitHubErrorHandler(t, tt.status))
-			mux.HandleFunc("GET /users/acme/repos", func(w http.ResponseWriter, _ *http.Request) {
-				userListCalls.Add(1)
-				writeGitHubJSON(t, w, http.StatusOK, []any{gitHubRepo(1, "api", "acme")})
+			provider := NewGitHubProvider()
+			provider.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				requested = append(requested, r.URL.String())
+
+				w := httptest.NewRecorder()
+				if len(requested) == 1 {
+					http.Redirect(w, r, tt.location, http.StatusFound)
+				} else {
+					writeGitHubJSON(t, w, http.StatusOK, gitHubRepo(1, "api", "acme"))
+				}
+
+				return w.Result(), nil
 			})
 
-			provider := newGitHubTestServer(t, mux)
+			_, err := provider.GetRepository(
+				context.Background(), "acme", "api", krci.GitServerSettings{Url: tt.apiURL, Token: "test-token"},
+			)
 
-			got, err := provider.ListRepositories(context.Background(), "acme", krci.GitServerSettings{}, models.ListOptions{})
+			if tt.followed {
+				require.NoError(t, err)
+				assert.Len(t, requested, 2)
 
-			assert.Nil(t, got)
-			assertGitHubError(t, err, tt)
-			assert.Zero(t, userListCalls.Load())
+				return
+			}
+
+			assert.ErrorContains(t, err, tt.refusal)
+			assert.Len(t, requested, 1, "the refused location gets no request")
+		})
+	}
+}
+
+func TestGitHubProviderInvalidAPIURL(t *testing.T) {
+	ctx := context.Background()
+	provider := NewGitHubProvider()
+	settings := krci.GitServerSettings{Url: "://invalid"}
+
+	calls := map[string]func() error{
+		"get repository": func() error {
+			_, err := provider.GetRepository(ctx, "acme", "api", settings)
+
+			return err
+		},
+		"list repositories": func() error {
+			_, err := provider.ListInstallationRepositories(ctx, settings)
+
+			return err
+		},
+		"list organizations": func() error {
+			_, err := provider.ListUserOrganizations(ctx, settings)
+
+			return err
+		},
+		"list branches": func() error {
+			_, err := provider.ListBranches(ctx, "acme", "api", settings, models.ListOptions{})
+
+			return err
+		},
+		"list pull requests": func() error {
+			_, err := provider.ListPullRequests(ctx, "acme", "api", settings, models.PullRequestListOptions{})
+
+			return err
+		},
+		"list pipelines": func() error {
+			_, err := provider.ListPipelines(ctx, "acme/api", settings, models.PipelineListOptions{})
+
+			return err
+		},
+	}
+
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorContains(t, call(), "invalid GitHub API URL")
 		})
 	}
 }
@@ -532,35 +556,23 @@ func TestGitHubProviderListBranchesErrors(t *testing.T) {
 	}
 }
 
-func currentGitHubUserHandler(t *testing.T) http.HandlerFunc {
-	t.Helper()
-
-	return func(w http.ResponseWriter, _ *http.Request) {
-		writeGitHubJSON(t, w, http.StatusOK, map[string]any{
-			"id":         int64(100),
-			"login":      "jdoe",
-			"avatar_url": "https://avatars.example.com/jdoe",
-		})
-	}
+func installationRepositories(repos ...any) map[string]any {
+	return map[string]any{"total_count": len(repos), "repositories": append([]any{}, repos...)}
 }
 
 func TestGitHubProviderListUserOrganizations(t *testing.T) {
+	repo := gitHubRepo(1, "api", "acme")
+	repo["owner"] = map[string]any{
+		"id": int64(9), "login": "acme", "avatar_url": "https://avatars.example.com/acme",
+	}
+
+	var recorder requestRecorder
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /user", currentGitHubUserHandler(t))
-	mux.HandleFunc("GET /user/memberships/orgs", func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "active", r.URL.Query().Get("state"))
-		pagedGitHubHandler(t,
-			[]any{
-				map[string]any{"organization": map[string]any{
-					"id": int64(1), "login": "acme", "avatar_url": "https://avatars.example.com/acme",
-				}},
-				map[string]any{"state": "active"},
-			},
-			[]any{
-				map[string]any{"organization": map[string]any{"id": int64(2), "login": "globex"}},
-			},
-		)(w, r)
-	})
+	mux.HandleFunc("GET /installation/repositories", recorder.wrap(pagedGitHubHandler(t,
+		installationRepositories(repo),
+		installationRepositories(gitHubRepo(2, "web", "acme")),
+	)))
 
 	provider := newGitHubTestServer(t, mux)
 
@@ -568,47 +580,35 @@ func TestGitHubProviderListUserOrganizations(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []models.Organization{
-		{Id: "1", Name: "acme", AvatarUrl: ptr("https://avatars.example.com/acme")},
-		{Id: "2", Name: "globex"},
-		{Id: "100", Name: "jdoe", AvatarUrl: ptr("https://avatars.example.com/jdoe")},
+		{Id: "9", Name: "acme", AvatarUrl: ptr("https://avatars.example.com/acme")},
 	}, got)
+	assert.Equal(t, []string{"/installation/repositories?per_page=1"}, recorder.requests())
+}
+
+func TestGitHubProviderListUserOrganizationsWithoutRepositories(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /installation/repositories", pagedGitHubHandler(t, installationRepositories()))
+
+	provider := newGitHubTestServer(t, mux)
+
+	got, err := provider.ListUserOrganizations(context.Background(), krci.GitServerSettings{})
+
+	require.NoError(t, err)
+	assert.Equal(t, []models.Organization{}, got)
 }
 
 func TestGitHubProviderListUserOrganizationsErrors(t *testing.T) {
-	endpoints := []struct {
-		name     string
-		failUser bool
-		msg      string
-	}{
-		{name: "current user", failUser: true, msg: "failed to get current user"},
-		{name: "organization memberships", msg: "failed to list organizations"},
-	}
+	for _, tt := range gitHubErrorCases("failed to list installation repositories") {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /installation/repositories", gitHubErrorHandler(t, tt.status))
 
-	for _, endpoint := range endpoints {
-		for _, tt := range gitHubErrorCases(endpoint.msg) {
-			t.Run(endpoint.name+"/"+tt.name, func(t *testing.T) {
-				user := currentGitHubUserHandler(t)
-				memberships := pagedGitHubHandler(t, []any{
-					map[string]any{"organization": map[string]any{"id": int64(1), "login": "acme"}},
-				})
+			provider := newGitHubTestServer(t, mux)
 
-				if endpoint.failUser {
-					user = gitHubErrorHandler(t, tt.status)
-				} else {
-					memberships = gitHubErrorHandler(t, tt.status)
-				}
+			got, err := provider.ListUserOrganizations(context.Background(), krci.GitServerSettings{})
 
-				mux := http.NewServeMux()
-				mux.HandleFunc("GET /user", user)
-				mux.HandleFunc("GET /user/memberships/orgs", memberships)
-
-				provider := newGitHubTestServer(t, mux)
-
-				got, err := provider.ListUserOrganizations(context.Background(), krci.GitServerSettings{})
-
-				assert.Nil(t, got)
-				assertGitHubError(t, err, tt)
-			})
-		}
+			assert.Nil(t, got)
+			assertGitHubError(t, err, tt)
+		})
 	}
 }

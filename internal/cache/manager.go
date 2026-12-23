@@ -17,7 +17,7 @@ type Manager struct {
 // NewManager creates a new cache manager with all cache instances.
 func NewManager(
 	repositoryCache *sturdyc.Client[[]models.Repository],
-	organizationCache *sturdyc.Client[[]models.Organization],
+	organizationCaches []*sturdyc.Client[[]models.Organization],
 	branchCache *sturdyc.Client[[]models.Branch],
 	pullRequestCache *sturdyc.Client[models.PullRequestsResponse],
 	pipelineCache *sturdyc.Client[models.PipelinesResponse],
@@ -26,10 +26,14 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		invalidators: map[models.InvalidateCacheParamsEndpoint]func(){
-			models.Repositories:  func() { purge(repositoryCache) },
-			models.Organizations: func() { purge(organizationCache) },
-			models.Branches:      func() { purge(branchCache) },
-			models.Pullrequests:  func() { purge(pullRequestCache) },
+			models.Repositories: func() { purge(repositoryCache) },
+			models.Organizations: func() {
+				for _, c := range organizationCaches {
+					purge(c)
+				}
+			},
+			models.Branches:     func() { purge(branchCache) },
+			models.Pullrequests: func() { purge(pullRequestCache) },
 			models.Pipelines: func() {
 				purge(pipelineCache)
 				purge(pipelineJobsCache)

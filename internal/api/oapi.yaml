@@ -57,7 +57,10 @@ paths:
 
   /api/v1/user/organizations:
     get:
-      summary: List organizations for the authenticated user
+      summary: List the organizations that the token of the GitServer can access
+      description: >-
+        GitHub: the token is a GitHub App installation token. The list holds the account of the installation,
+        or is empty when the installation has no repository.
       operationId: listUserOrganizations
       tags:
         - Organizations

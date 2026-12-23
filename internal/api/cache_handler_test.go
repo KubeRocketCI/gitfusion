@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viccon/sturdyc"
 
 	"github.com/KubeRocketCI/gitfusion/internal/cache"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
@@ -14,7 +15,7 @@ import (
 func newTestCacheHandler() *CacheHandler {
 	return NewCacheHandler(cache.NewManager(
 		cache.NewRepositoryCache(),
-		cache.NewOrganizationCache(),
+		[]*sturdyc.Client[[]models.Organization]{cache.NewOrganizationCache(), cache.NewGitHubOrganizationCache()},
 		cache.NewBranchCache(),
 		cache.NewPullRequestCache(),
 		cache.NewPipelineCache(),

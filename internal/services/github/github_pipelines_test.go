@@ -399,3 +399,12 @@ func TestGitHubProviderListPipelinesUnauthorized(t *testing.T) {
 	assert.Contains(t, err.Error(), "unauthorized")
 	assert.Contains(t, err.Error(), "401 Bad credentials")
 }
+
+func TestGitHubProviderListPipelinesInvalidProject(t *testing.T) {
+	got, err := NewGitHubProvider().ListPipelines(
+		context.Background(), "no-slash", krci.GitServerSettings{}, models.PipelineListOptions{},
+	)
+
+	assert.Nil(t, got)
+	assert.Error(t, err)
+}

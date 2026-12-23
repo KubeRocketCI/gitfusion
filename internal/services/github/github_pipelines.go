@@ -31,7 +31,10 @@ func (g *GitHubProvider) ListPipelines(
 		return nil, err
 	}
 
-	client := g.newClient(settings)
+	client, err := g.newClient(settings)
+	if err != nil {
+		return nil, err
+	}
 
 	ghOpts := &github.ListWorkflowRunsOptions{
 		ListOptions: github.ListOptions{

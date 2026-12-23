@@ -168,7 +168,7 @@ func buildServer(k8sCl client.Client, namespace string) (*Server, func(ctx conte
 	// Create cache manager with access to all cache instances
 	cacheManager := cache.NewManager(
 		repoSvc.GetProvider().GetCache(),
-		orgSvc.GetProvider().GetCache(),
+		orgSvc.GetProvider().GetCaches(),
 		branchesSvc.GetProvider().GetCache(),
 		pullRequestsSvc.GetProvider().GetCache(),
 		pipelinesSvc.GetProvider().GetCache(),

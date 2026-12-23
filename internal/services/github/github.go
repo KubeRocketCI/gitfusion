@@ -5,18 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/google/go-github/v72/github"
-	"golang.org/x/sync/errgroup"
 
 	gferrors "github.com/KubeRocketCI/gitfusion/internal/errors"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
 	"github.com/KubeRocketCI/gitfusion/internal/services/krci"
 	gfgithub "github.com/KubeRocketCI/gitfusion/pkg/github"
-	"github.com/KubeRocketCI/gitfusion/pkg/pointer"
-	"github.com/KubeRocketCI/gitfusion/pkg/xiter"
 )
 
 // classifyGitHubError maps a GitHub API error to a domain sentinel error:
@@ -59,12 +57,54 @@ type GitHubProvider struct {
 }
 
 func NewGitHubProvider() *GitHubProvider {
-	return &GitHubProvider{}
+	return &GitHubProvider{httpClient: &http.Client{CheckRedirect: refuseUnsafeRedirect}}
 }
 
-// newClient builds every GitHub API client of the provider. A nil httpClient selects the go-github default.
-func (g *GitHubProvider) newClient(settings krci.GitServerSettings) *github.Client {
-	return github.NewClient(g.httpClient).WithAuthToken(settings.Token)
+const maxRedirects = 10
+
+// refuseUnsafeRedirect keeps the token on the host and port of the GitServer and refuses https to http: go-github
+// sets Authorization in the transport, so net/http cannot remove it on a redirect.
+func refuseUnsafeRedirect(req *http.Request, via []*http.Request) error {
+	from := via[0].URL
+
+	if from.Scheme == "https" && req.URL.Scheme == "http" {
+		return fmt.Errorf("%s answered with a redirect from https to http", from.Host)
+	}
+
+	if !strings.EqualFold(req.URL.Hostname(), from.Hostname()) || effectivePort(req.URL) != effectivePort(from) {
+		return fmt.Errorf("%s answered with a redirect to another host or port: %s://%s",
+			from.Host, req.URL.Scheme, req.URL.Host)
+	}
+
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+
+	return nil
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+
+	if u.Scheme == "https" {
+		return "443"
+	}
+
+	return "80"
+}
+
+func (g *GitHubProvider) newClient(settings krci.GitServerSettings) (*github.Client, error) {
+	baseURL, err := url.Parse(strings.TrimRight(settings.Url, "/") + "/")
+	if err != nil {
+		return nil, fmt.Errorf("invalid GitHub API URL: %w", err)
+	}
+
+	client := github.NewClient(g.httpClient).WithAuthToken(settings.Token)
+	client.BaseURL = baseURL
+
+	return client, nil
 }
 
 func (g *GitHubProvider) GetRepository(
@@ -72,7 +112,10 @@ func (g *GitHubProvider) GetRepository(
 	owner, repo string,
 	settings krci.GitServerSettings,
 ) (*models.Repository, error) {
-	client := g.newClient(settings)
+	client, err := g.newClient(settings)
+	if err != nil {
+		return nil, err
+	}
 
 	repository, _, err := client.Repositories.Get(ctx, owner, repo)
 	if err != nil {
@@ -82,24 +125,31 @@ func (g *GitHubProvider) GetRepository(
 	return convertGitHubRepoToRepository(repository), nil
 }
 
-func (g *GitHubProvider) ListRepositories(
+func (g *GitHubProvider) ListInstallationRepositories(
 	ctx context.Context,
-	owner string,
 	settings krci.GitServerSettings,
-	listOptions models.ListOptions,
 ) ([]models.Repository, error) {
-	client := g.newClient(settings)
+	client, err := g.newClient(settings)
+	if err != nil {
+		return nil, err
+	}
 
-	it := filterRepositoriesByName(
-		g.listRepositories(ctx, owner, client),
-		listOptions,
+	it := gfgithub.ScanGitHubList(
+		func(opt github.ListOptions) ([]*github.Repository, *github.Response, error) {
+			list, resp, err := client.Apps.ListRepos(ctx, &opt)
+			if err != nil {
+				return nil, resp, err
+			}
+
+			return list.Repositories, resp, nil
+		},
 	)
 
 	result := make([]models.Repository, 0)
 
 	for repo, err := range it {
 		if err != nil {
-			return nil, wrapGitHubError(fmt.Sprintf("failed to list repositories for org %s", owner), err)
+			return nil, wrapGitHubError("failed to list installation repositories", err)
 		}
 
 		result = append(result, *convertGitHubRepoToRepository(repo))
@@ -108,107 +158,9 @@ func (g *GitHubProvider) ListRepositories(
 	return result, nil
 }
 
-func filterRepositoriesByName(
-	scan xiter.Scan[*github.Repository],
-	opt models.ListOptions,
-) xiter.Scan[*github.Repository] {
-	return func(yield func(*github.Repository, error) bool) {
-		scan(func(repo *github.Repository, err error) bool {
-			if err != nil {
-				return yield(nil, err)
-			}
-
-			if opt.Name == nil {
-				return yield(repo, nil)
-			}
-
-			if strings.Contains(
-				strings.ToLower(repo.GetName()),
-				strings.ToLower(pointer.ValueOrEmpty(opt.Name)),
-			) {
-				return yield(repo, nil)
-			}
-
-			return true
-		})
-	}
-}
-
-func (g *GitHubProvider) listRepositories(
-	ctx context.Context,
-	owner string,
-	client *github.Client,
-) xiter.Scan[*github.Repository] {
-	_, _, orgErr := client.Organizations.Get(ctx, owner)
-	if orgErr == nil {
-		return gfgithub.ScanGitHubList(
-			func(opt github.ListOptions) ([]*github.Repository, *github.Response, error) {
-				return client.Repositories.ListByOrg(
-					ctx,
-					owner,
-					&github.RepositoryListByOrgOptions{
-						ListOptions: opt,
-					},
-				)
-			},
-		)
-	}
-
-	// Fall back to the user listing on 404 only.
-	// GET /users/{owner}/repos also answers for an organization and returns public repositories only.
-	if !errors.Is(classifyGitHubError(orgErr), gferrors.ErrNotFound) {
-		return func(yield func(*github.Repository, error) bool) {
-			yield(nil, orgErr)
-		}
-	}
-
-	return listUserRepositories(ctx, owner, client)
-}
-
-// GET /users/{owner}/repos returns public repositories only, including for the token user.
-// GET /user/repos returns the token user's private repositories.
-// 401 or 403 on GET /user (GitHub App installation token): public listing.
-func listUserRepositories(
-	ctx context.Context,
-	owner string,
-	client *github.Client,
-) xiter.Scan[*github.Repository] {
-	user, _, err := client.Users.Get(ctx, "")
-	if err != nil && !errors.Is(classifyGitHubError(err), gferrors.ErrUnauthorized) {
-		return func(yield func(*github.Repository, error) bool) {
-			yield(nil, fmt.Errorf("failed to get current user: %w", err))
-		}
-	}
-
-	list := func(opt github.ListOptions) ([]*github.Repository, *github.Response, error) {
-		return client.Repositories.ListByUser(
-			ctx,
-			owner,
-			&github.RepositoryListByUserOptions{
-				ListOptions: opt,
-			},
-		)
-	}
-
-	if strings.EqualFold(user.GetLogin(), owner) {
-		// Default affiliation adds collaborator and organization member repositories.
-		list = func(opt github.ListOptions) ([]*github.Repository, *github.Response, error) {
-			return client.Repositories.ListByAuthenticatedUser(
-				ctx,
-				&github.RepositoryListByAuthenticatedUserOptions{
-					Affiliation: "owner",
-					ListOptions: opt,
-				},
-			)
-		}
-	}
-
-	return gfgithub.ScanGitHubList(list)
-}
-
 func convertGitHubRepoToRepository(repo *github.Repository) *models.Repository {
 	owner := repo.GetOwner().GetLogin()
-	url := repo.GetHTMLURL()
+	htmlURL := repo.GetHTMLURL()
 
 	return &models.Repository{
 		DefaultBranch: repo.DefaultBranch,
@@ -216,7 +168,7 @@ func convertGitHubRepoToRepository(repo *github.Repository) *models.Repository {
 		Id:            strconv.FormatInt(repo.GetID(), 10),
 		Name:          repo.GetName(),
 		Owner:         &owner,
-		Url:           &url,
+		Url:           &htmlURL,
 		Visibility:    convertVisibility(repo.GetPrivate()),
 	}
 }
@@ -233,79 +185,33 @@ func convertVisibility(isPrivate bool) *models.RepositoryVisibility {
 	return &visibility
 }
 
-// ListUserOrganizations returns organizations for the authenticated user.
-// Also it adds the current user as an organization.
+// ListUserOrganizations returns the account of the GitHub App installation, read from its first repository:
+// an installation token gets 403 on the user endpoints.
 func (g *GitHubProvider) ListUserOrganizations(
 	ctx context.Context,
 	settings krci.GitServerSettings,
 ) ([]models.Organization, error) {
-	client := g.newClient(settings)
-	eg, ctx := errgroup.WithContext(ctx)
-
-	var userOrg *models.Organization
-	// Goroutine 1: Get current user
-	eg.Go(func() error {
-		user, _, err := client.Users.Get(ctx, "")
-		if err != nil {
-			return wrapGitHubError("failed to get current user", err)
-		}
-
-		userOrg = &models.Organization{
-			Id:        strconv.FormatInt(user.GetID(), 10),
-			Name:      user.GetLogin(),
-			AvatarUrl: user.AvatarURL,
-		}
-
-		return nil
-	})
-
-	result := make([]models.Organization, 0, 10)
-
-	// Goroutine 2: Get organizations
-	eg.Go(func() error {
-		it := gfgithub.ScanGitHubList(
-			func(opt github.ListOptions) ([]*github.Membership, *github.Response, error) {
-				return client.Organizations.ListOrgMemberships(
-					ctx,
-					&github.ListOrgMembershipsOptions{
-						State:       "active",
-						ListOptions: opt,
-					},
-				)
-			},
-		)
-
-		for membership, err := range it {
-			if err != nil {
-				return wrapGitHubError("failed to list organizations", err)
-			}
-
-			org := membership.Organization
-			if org == nil {
-				continue
-			}
-
-			orgModel := models.Organization{
-				Id:        strconv.FormatInt(org.GetID(), 10),
-				Name:      org.GetLogin(),
-				AvatarUrl: org.AvatarURL,
-			}
-
-			result = append(result, orgModel)
-		}
-
-		return nil
-	})
-
-	if err := eg.Wait(); err != nil {
+	client, err := g.newClient(settings)
+	if err != nil {
 		return nil, err
 	}
 
-	if userOrg != nil {
-		result = append(result, *userOrg)
+	repositories, _, err := client.Apps.ListRepos(ctx, &github.ListOptions{PerPage: 1})
+	if err != nil {
+		return nil, wrapGitHubError("failed to list installation repositories", err)
 	}
 
-	return result, nil
+	if len(repositories.Repositories) == 0 {
+		return []models.Organization{}, nil
+	}
+
+	owner := repositories.Repositories[0].GetOwner()
+
+	return []models.Organization{{
+		Id:        strconv.FormatInt(owner.GetID(), 10),
+		Name:      owner.GetLogin(),
+		AvatarUrl: owner.AvatarURL,
+	}}, nil
 }
 
 // ListBranches implements BranchesProvider for GitHubService.
@@ -316,7 +222,10 @@ func (g *GitHubProvider) ListBranches(
 	settings krci.GitServerSettings,
 	_ models.ListOptions,
 ) ([]models.Branch, error) {
-	client := g.newClient(settings)
+	client, err := g.newClient(settings)
+	if err != nil {
+		return nil, err
+	}
 
 	it := gfgithub.ScanGitHubList(
 		func(opt github.ListOptions) ([]*github.Branch, *github.Response, error) {
@@ -353,7 +262,10 @@ func (g *GitHubProvider) ListPullRequests(
 	settings krci.GitServerSettings,
 	opts models.PullRequestListOptions,
 ) (*models.PullRequestsResponse, error) {
-	client := g.newClient(settings)
+	client, err := g.newClient(settings)
+	if err != nil {
+		return nil, err
+	}
 
 	ghState := mapPullRequestStateToGitHub(opts.State)
 

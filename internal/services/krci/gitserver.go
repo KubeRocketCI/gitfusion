@@ -128,11 +128,13 @@ func (g *GitServerService) getGitServer(ctx context.Context, name string) (gitSe
 }
 
 func gitServerFromCR(cr *codebaseApi.GitServer) gitServer {
+	secretName, _ := cr.GetSecretNameAndMode()
+
 	return gitServer{
 		Name:        cr.Name,
 		GitProvider: cr.Spec.GitProvider,
 		Url:         gitprovider.GetGitProviderAPIURL(cr),
-		SecretName:  cr.Spec.NameSshKeySecret,
+		SecretName:  secretName,
 	}
 }
 
