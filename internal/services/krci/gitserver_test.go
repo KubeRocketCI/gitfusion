@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	codebaseApi "github.com/epam/edp-codebase-operator/v2/api/v1"
 	codebaseUtil "github.com/epam/edp-codebase-operator/v2/pkg/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viccon/sturdyc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -128,6 +130,33 @@ func TestResolve_CachesAcrossCalls(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, s1, s2)
 	assert.Equal(t, 2, cc.gets, "second call within TTL must be served from cache (no extra k8s reads)")
+}
+
+func TestResolve_UsesRotatedTokenAfter60Seconds(t *testing.T) {
+	gs, secret := gitServerFixture()
+	clock := sturdyc.NewTestClock(time.Now())
+	_, cc := newTestService(t, gs, secret)
+	svc := NewGitServerService(cc, testNamespace, sturdyc.WithClock(clock), sturdyc.WithNoContinuousEvictions())
+
+	resolveToken := func() string {
+		settings, err := svc.Resolve(context.Background(), "gitlab", allowAll)
+		require.NoError(t, err)
+
+		return settings.Token
+	}
+
+	require.Equal(t, "t0ken", resolveToken())
+
+	rotated := &corev1.Secret{}
+	require.NoError(t, cc.Get(context.Background(), client.ObjectKeyFromObject(secret), rotated))
+	rotated.Data[codebaseUtil.GitServerSecretTokenField] = []byte("r0tated")
+	require.NoError(t, cc.Update(context.Background(), rotated))
+
+	clock.Add(59 * time.Second)
+	assert.Equal(t, "t0ken", resolveToken(), "a token read less than 60 seconds ago is served from cache")
+
+	clock.Add(2 * time.Second)
+	assert.Equal(t, "r0tated", resolveToken(), "a token read more than 60 seconds ago is read again")
 }
 
 func TestResolve_PassesGitProviderToCheck(t *testing.T) {
