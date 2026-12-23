@@ -115,6 +115,50 @@ func gitServerFixture() (*codebaseApi.GitServer, *corev1.Secret) {
 
 func allowAll(string) error { return nil }
 
+func TestResolve_GitHubAPIURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		host      string
+		httpsPort int32
+		want      string
+	}{
+		{name: "github.com", host: "github.com", httpsPort: 443, want: "https://api.github.com"},
+		{name: "github.com, other port", host: "github.com", httpsPort: 8443, want: "https://api.github.com"},
+		{name: "enterprise server, default port", host: "ghe.example.com", httpsPort: 443,
+			want: "https://ghe.example.com/api/v3"},
+		{name: "enterprise server, no port", host: "ghe.example.com", want: "https://ghe.example.com/api/v3"},
+		{name: "enterprise server, other port", host: "ghe.example.com", httpsPort: 8443,
+			want: "https://ghe.example.com:8443/api/v3"},
+		{name: "enterprise server, host with protocol", host: "http://ghe.example.com", httpsPort: 8080,
+			want: "http://ghe.example.com:8080/api/v3"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gs := newGitServer("github", codebaseApi.GitProviderGithub, tt.host)
+			gs.Spec.HttpsPort = tt.httpsPort
+			svc, _ := newTestService(t, gs, newTokenSecret("github", "t0ken"))
+
+			settings, err := svc.Resolve(context.Background(), "github", allowAll)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, settings.Url)
+		})
+	}
+}
+
+func TestResolve_ReadsSecretNamedBySecretRef(t *testing.T) {
+	gs := newGitServer("github-app", codebaseApi.GitProviderGithub, "github.com")
+	gs.Spec.NameSshKeySecret = ""
+	gs.Spec.SecretRef = &codebaseApi.GitServerSecretRef{Name: tokenSecretName("github-app")}
+	svc, _ := newTestService(t, gs, newTokenSecret("github-app", "installation-token"))
+
+	settings, err := svc.Resolve(context.Background(), "github-app", allowAll)
+
+	require.NoError(t, err)
+	assert.Equal(t, "installation-token", settings.Token)
+}
+
 func TestResolve_CachesAcrossCalls(t *testing.T) {
 	gs, secret := gitServerFixture()
 	svc, cc := newTestService(t, gs, secret)

@@ -22,8 +22,9 @@ type OrganizationsProvider interface {
 }
 
 type MultiProviderOrganizationsService struct {
-	providers map[string]OrganizationsProvider
-	cache     *sturdyc.Client[[]models.Organization]
+	providers   map[string]OrganizationsProvider
+	cache       *sturdyc.Client[[]models.Organization]
+	githubCache *sturdyc.Client[[]models.Organization]
 }
 
 func NewMultiProviderOrganizationsService() *MultiProviderOrganizationsService {
@@ -33,7 +34,8 @@ func NewMultiProviderOrganizationsService() *MultiProviderOrganizationsService {
 			"gitlab":    gitlab.NewGitlabProvider(),
 			"bitbucket": bitbucket.NewBitbucketProvider(),
 		},
-		cache: cache.NewOrganizationCache(),
+		cache:       cache.NewOrganizationCache(),
+		githubCache: cache.NewGitHubOrganizationCache(),
 	}
 }
 
@@ -68,10 +70,13 @@ func (m *MultiProviderOrganizationsService) ListUserOrganizations(
 		return provider.ListUserOrganizations(ctx, settings)
 	}
 
+	if settings.GitProvider == "github" {
+		return m.githubCache.GetOrFetch(ctx, settings.GitServerName, cache.Detached(fetchFn))
+	}
+
 	return m.cache.GetOrFetch(ctx, settings.GitServerName, fetchFn)
 }
 
-// GetCache returns the organization cache instance for cache management.
-func (m *MultiProviderOrganizationsService) GetCache() *sturdyc.Client[[]models.Organization] {
-	return m.cache
+func (m *MultiProviderOrganizationsService) GetCaches() []*sturdyc.Client[[]models.Organization] {
+	return []*sturdyc.Client[[]models.Organization]{m.cache, m.githubCache}
 }

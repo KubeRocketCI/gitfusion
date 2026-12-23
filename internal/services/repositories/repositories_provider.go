@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/viccon/sturdyc"
 
@@ -22,6 +23,9 @@ type RepositoriesProvider interface {
 		owner, repo string,
 		settings krci.GitServerSettings,
 	) (*models.Repository, error)
+}
+
+type OwnerRepositoriesProvider interface {
 	ListRepositories(
 		ctx context.Context,
 		owner string,
@@ -29,6 +33,21 @@ type RepositoriesProvider interface {
 		listOptions models.ListOptions,
 	) ([]models.Repository, error)
 }
+
+// InstallationRepositoriesProvider is for a provider API that has no owner or name filter.
+type InstallationRepositoriesProvider interface {
+	ListInstallationRepositories(
+		ctx context.Context,
+		settings krci.GitServerSettings,
+	) ([]models.Repository, error)
+}
+
+type listRepositoriesFunc func(
+	ctx context.Context,
+	owner string,
+	settings krci.GitServerSettings,
+	listOptions models.ListOptions,
+) ([]models.Repository, error)
 
 // MultiProviderRepositoryService dynamically dispatches to the correct provider implementation.
 type MultiProviderRepositoryService struct {
@@ -65,8 +84,22 @@ func (m *MultiProviderRepositoryService) getRepositoryProvider(gitProvider strin
 	return m.lookup(gitProvider, "getRepository")
 }
 
-func (m *MultiProviderRepositoryService) listRepositoriesProvider(gitProvider string) (RepositoriesProvider, error) {
-	return m.lookup(gitProvider, "listRepositories")
+func (m *MultiProviderRepositoryService) listRepositoriesProvider(gitProvider string) (listRepositoriesFunc, error) {
+	const operation = "listRepositories"
+
+	provider, err := m.lookup(gitProvider, operation)
+	if err != nil {
+		return nil, err
+	}
+
+	switch p := provider.(type) {
+	case InstallationRepositoriesProvider:
+		return m.listFromInstallation(p), nil
+	case OwnerRepositoriesProvider:
+		return m.listFromOwner(p), nil
+	default:
+		return nil, gferrors.UnsupportedOperation(gitProvider, operation)
+	}
 }
 
 func (m *MultiProviderRepositoryService) lookup(gitProvider, operation string) (RepositoriesProvider, error) {
@@ -97,18 +130,57 @@ func (m *MultiProviderRepositoryService) ListRepositories(
 	settings krci.GitServerSettings,
 	listOptions models.ListOptions,
 ) ([]models.Repository, error) {
-	provider, err := m.listRepositoriesProvider(settings.GitProvider)
+	list, err := m.listRepositoriesProvider(settings.GitProvider)
 	if err != nil {
 		return nil, err
 	}
 
-	key := fmt.Sprintf("%s|%s|%s", settings.GitServerName, owner, pointer.ValueOrEmpty(listOptions.Name))
+	return list(ctx, owner, settings, listOptions)
+}
 
-	fetchFn := func(ctx context.Context) ([]models.Repository, error) {
-		return provider.ListRepositories(ctx, owner, settings, listOptions)
+func (m *MultiProviderRepositoryService) listFromOwner(provider OwnerRepositoriesProvider) listRepositoriesFunc {
+	return func(
+		ctx context.Context, owner string, settings krci.GitServerSettings, listOptions models.ListOptions,
+	) ([]models.Repository, error) {
+		key := fmt.Sprintf("%s|%s|%s", settings.GitServerName, owner, pointer.ValueOrEmpty(listOptions.Name))
+
+		return m.cache.GetOrFetch(ctx, key, func(ctx context.Context) ([]models.Repository, error) {
+			return provider.ListRepositories(ctx, owner, settings, listOptions)
+		})
+	}
+}
+
+func (m *MultiProviderRepositoryService) listFromInstallation(
+	provider InstallationRepositoriesProvider,
+) listRepositoriesFunc {
+	return func(
+		ctx context.Context, owner string, settings krci.GitServerSettings, listOptions models.ListOptions,
+	) ([]models.Repository, error) {
+		all, err := m.cache.GetOrFetch(ctx, settings.GitServerName, cache.Detached(
+			func(ctx context.Context) ([]models.Repository, error) {
+				return provider.ListInstallationRepositories(ctx, settings)
+			},
+		))
+		if err != nil {
+			return nil, err
+		}
+
+		return filterRepositories(all, owner, pointer.ValueOrEmpty(listOptions.Name)), nil
+	}
+}
+
+func filterRepositories(repositories []models.Repository, owner, name string) []models.Repository {
+	name = strings.ToLower(name)
+	result := make([]models.Repository, 0)
+
+	for i := range repositories {
+		if strings.EqualFold(pointer.ValueOrEmpty(repositories[i].Owner), owner) &&
+			strings.Contains(strings.ToLower(repositories[i].Name), name) {
+			result = append(result, repositories[i])
+		}
 	}
 
-	return m.cache.GetOrFetch(ctx, key, fetchFn)
+	return result
 }
 
 // GetCache returns the repository cache instance for cache management.

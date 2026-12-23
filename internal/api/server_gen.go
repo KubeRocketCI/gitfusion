@@ -44,7 +44,7 @@ type ServerInterface interface {
 	// Trigger a CI/CD pipeline
 	// (POST /api/v1/trigger-pipeline)
 	TriggerPipeline(w http.ResponseWriter, r *http.Request, params TriggerPipelineParams)
-	// List organizations for the authenticated user
+	// List the organizations that the token of the GitServer can access
 	// (GET /api/v1/user/organizations)
 	ListUserOrganizations(w http.ResponseWriter, r *http.Request, params ListUserOrganizationsParams)
 }
@@ -107,7 +107,7 @@ func (_ Unimplemented) TriggerPipeline(w http.ResponseWriter, r *http.Request, p
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// List organizations for the authenticated user
+// List the organizations that the token of the GitServer can access
 // (GET /api/v1/user/organizations)
 func (_ Unimplemented) ListUserOrganizations(w http.ResponseWriter, r *http.Request, params ListUserOrganizationsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1582,7 +1582,7 @@ type StrictServerInterface interface {
 	// Trigger a CI/CD pipeline
 	// (POST /api/v1/trigger-pipeline)
 	TriggerPipeline(ctx context.Context, request TriggerPipelineRequestObject) (TriggerPipelineResponseObject, error)
-	// List organizations for the authenticated user
+	// List the organizations that the token of the GitServer can access
 	// (GET /api/v1/user/organizations)
 	ListUserOrganizations(ctx context.Context, request ListUserOrganizationsRequestObject) (ListUserOrganizationsResponseObject, error)
 }

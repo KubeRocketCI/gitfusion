@@ -38,7 +38,7 @@ GitFusion is built as a RESTful API service with the following characteristics:
 
 - Go 1.27+
 - Kubernetes cluster with configured GitServer CRDs
-- Access to Git provider API tokens
+- Access to Git provider API tokens. GitHub needs a GitHub App installation token: a personal access token does not list owners or repositories.
 
 ### Building
 
