@@ -48,20 +48,20 @@ type gitServer struct {
 	SecretName  string
 }
 
-func NewGitServerService(k8sClinet client.Client, namespace string) *GitServerService {
+func NewGitServerService(k8sClinet client.Client, namespace string, opts ...sturdyc.Option) *GitServerService {
 	return &GitServerService{
 		k8sClinet:      k8sClinet,
 		namespace:      namespace,
-		gitServerCache: newCache[gitServer](),
-		tokenCache:     newCache[string](),
+		gitServerCache: newCache[gitServer](opts...),
+		tokenCache:     newCache[string](opts...),
 	}
 }
 
-func newCache[T any]() *sturdyc.Client[T] {
+func newCache[T any](opts ...sturdyc.Option) *sturdyc.Client[T] {
 	numShards := 8
 	evictionPercentage := 10
 
-	return sturdyc.New[T](cacheCapacity, numShards, cacheTTL, evictionPercentage)
+	return sturdyc.New[T](cacheCapacity, numShards, cacheTTL, evictionPercentage, opts...)
 }
 
 // Resolve returns the settings of the named GitServer. Order: GitServer CR → check(gitProvider) → Secret + token.
