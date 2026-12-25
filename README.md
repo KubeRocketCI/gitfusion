@@ -68,32 +68,31 @@ GitFusion talks to git providers over HTTPS and **always verifies the server cer
 against the host's trust store (Go's default).
 
 To reach a provider served with a private or self-signed certificate (e.g. an internal
-GitLab), add its CA to the container's trust store — do **not** disable verification. On Linux,
-`/etc/ssl/certs` is the system trust-store directory that Go reads, so mounting the CA file
-there makes Go trust it alongside the public roots. Use the chart's `volumes`/`volumeMounts`,
-mounting the CA as a **single file via `subPath`** so the existing `ca-certificates.crt` bundle
-is preserved. For example, with the CA in a ConfigMap `gitlab-ca` (key `gitlab-ca.crt`):
+GitLab), create a secret with its CA and turn the chart value on:
+
+```bash
+kubectl create secret generic custom-ca-certificates --from-file=ca.crt=my-root-ca.pem -n my-namespace
+```
 
 ```yaml
 # values.yaml
-volumes:
-  - name: gitlab-ca
-    configMap:
-      name: gitlab-ca
-volumeMounts:
-  - name: gitlab-ca
-    mountPath: /etc/ssl/certs/gitlab-ca.crt   # subPath: do NOT mount over the whole dir
-    subPath: gitlab-ca.crt
-    readOnly: true
+caCerts:
+  enabled: true
+  secret: custom-ca-certificates
 ```
 
-> Do not mount a volume over the whole `/etc/ssl/certs` directory — that shadows the bundled
-> public roots and breaks TLS to public providers (GitHub, Bitbucket). Always use `subPath`.
+The chart mounts the secret at `/etc/ssl/custom-certs` and sets
+`SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/custom-certs`. The CA is trusted in addition to the system
+roots, for every provider. The pod does not start without the secret.
 
-Alternatively, on **Linux** set `SSL_CERT_FILE` (a single PEM bundle) or `SSL_CERT_DIR` to a
-mounted CA path. These apply to every provider and keep verification enabled. (Go does not
-honour `SSL_CERT_FILE`/`SSL_CERT_DIR` on macOS — relevant only for local runs, not the
-container.)
+A CA change needs a restart:
+
+```bash
+kubectl rollout restart deployment/gitfusion -n my-namespace
+```
+
+For a local run, set `SSL_CERT_FILE` (a single PEM bundle) or `SSL_CERT_DIR`. On macOS, this replaces
+the system roots: add the public roots to the bundle or the directory.
 
 ## API Documentation
 

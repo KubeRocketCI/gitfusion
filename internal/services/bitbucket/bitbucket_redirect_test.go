@@ -16,8 +16,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// serveDefaultTransport answers the requests of http.DefaultTransport with handler, so the production provider can
-// call https://api.bitbucket.org.
 func serveDefaultTransport(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 	t.Setenv("BITBUCKET_API_BASE_URL", "")

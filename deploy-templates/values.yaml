@@ -90,19 +90,21 @@ autoscaling:
   targetCPUUtilizationPercentage: 80
   # targetMemoryUtilizationPercentage: 80
 
+caCerts:
+  # -- Trust the CA certificates of an existing secret in addition to the system
+  # roots. Go loads trust roots at start: restart the pod after a change of the
+  # secret.
+  enabled: false
+  # -- Name of an existing secret with CA certificates. Each key must hold one or
+  # more PEM certificates; key names are arbitrary. Example:
+  # `kubectl create secret generic custom-ca-certificates --from-file=ca.crt=my-root-ca.pem`
+  secret: custom-ca-certificates
+
 # Additional volumes on the output Deployment definition.
-# Trust a private/self-signed git CA (see README): mount the CA as a single file via subPath.
 volumes: []
-# - name: gitlab-ca
-#   configMap:
-#     name: gitlab-ca
 
 # Additional volumeMounts on the output Deployment definition.
 volumeMounts: []
-# - name: gitlab-ca
-#   mountPath: /etc/ssl/certs/gitlab-ca.crt
-#   subPath: gitlab-ca.crt
-#   readOnly: true
 
 # -- https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#nodeselector
 nodeSelector: {}
