@@ -26,6 +26,8 @@ A Helm chart for GitFusion
 | autoscaling.maxReplicas | int | `100` |  |
 | autoscaling.minReplicas | int | `1` |  |
 | autoscaling.targetCPUUtilizationPercentage | int | `80` |  |
+| caCerts.enabled | bool | `false` | Trust the CA certificates of an existing secret in addition to the system roots. Go loads trust roots at start: restart the pod after a change of the secret. |
+| caCerts.secret | string | `"custom-ca-certificates"` | Name of an existing secret with CA certificates. Each key must hold one or more PEM certificates; key names are arbitrary. Example: `kubectl create secret generic custom-ca-certificates --from-file=ca.crt=my-root-ca.pem` |
 | fullnameOverride | string | `"gitfusion"` |  |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"epamedp/gitfusion"` |  |

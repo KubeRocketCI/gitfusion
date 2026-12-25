@@ -73,7 +73,6 @@ func TestGitLabProviderCallsRefuseRedirectToAnotherServer(t *testing.T) {
 	}
 }
 
-// net/http changes the POST to a GET. The answer 200 to that GET decodes as a pipeline with ID 0.
 func TestGitLabProviderTriggerPipelineRefusesRedirectThatDropsTheWrite(t *testing.T) {
 	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -118,8 +117,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// serveDefaultTransport answers the requests of http.DefaultTransport with handler. Local test servers cannot have
-// the host names of these tests, or share a host and port across http and https.
+// Local test servers cannot have the host names of these tests, or share a host and port across http and https.
 func serveDefaultTransport(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 

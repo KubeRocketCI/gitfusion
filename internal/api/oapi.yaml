@@ -454,6 +454,7 @@ components:
         visibility:
           type: string
           enum: [public, private]
+          x-enum-varnames: [RepositoryVisibilityPublic, RepositoryVisibilityPrivate]
         default_branch:
           type: string
       required:
@@ -470,38 +471,6 @@ components:
           type: integer
       required:
         - total
-    RepositoryDetails:
-      type: object
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        description:
-          type: string
-        url:
-          type: string
-        ssh_url:
-          type: string
-        http_url:
-          type: string
-        owner:
-          $ref: '#/components/schemas/Owner'
-        visibility:
-          type: string
-          enum: [public, private]
-        created_at:
-          type: string
-          format: date-time
-        default_branch:
-          type: string
-        forks_count:
-          type: integer
-        stars_count:
-          type: integer
-      required:
-        - id
-        - name
     RepositoriesResponse:
       type: object
       properties:

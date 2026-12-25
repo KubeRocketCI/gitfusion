@@ -127,24 +127,6 @@ func (e RepositoryVisibility) Valid() bool {
 	}
 }
 
-// Defines values for RepositoryDetailsVisibility.
-const (
-	RepositoryDetailsVisibilityPrivate RepositoryDetailsVisibility = "private"
-	RepositoryDetailsVisibilityPublic  RepositoryDetailsVisibility = "public"
-)
-
-// Valid indicates whether the value is a known member of the RepositoryDetailsVisibility enum.
-func (e RepositoryDetailsVisibility) Valid() bool {
-	switch e {
-	case RepositoryDetailsVisibilityPrivate:
-		return true
-	case RepositoryDetailsVisibilityPublic:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for InvalidateCacheParamsEndpoint.
 const (
 	Branches      InvalidateCacheParamsEndpoint = "branches"
@@ -464,25 +446,6 @@ type Repository struct {
 
 // RepositoryVisibility defines model for Repository.Visibility.
 type RepositoryVisibility string
-
-// RepositoryDetails defines model for RepositoryDetails.
-type RepositoryDetails struct {
-	CreatedAt     *time.Time                   `json:"created_at,omitempty"`
-	DefaultBranch *string                      `json:"default_branch,omitempty"`
-	Description   *string                      `json:"description,omitempty"`
-	ForksCount    *int                         `json:"forks_count,omitempty"`
-	HttpUrl       *string                      `json:"http_url,omitempty"`
-	Id            string                       `json:"id"`
-	Name          string                       `json:"name"`
-	Owner         *Owner                       `json:"owner,omitempty"`
-	SshUrl        *string                      `json:"ssh_url,omitempty"`
-	StarsCount    *int                         `json:"stars_count,omitempty"`
-	Url           *string                      `json:"url,omitempty"`
-	Visibility    *RepositoryDetailsVisibility `json:"visibility,omitempty"`
-}
-
-// RepositoryDetailsVisibility defines model for RepositoryDetails.Visibility.
-type RepositoryDetailsVisibility string
 
 // GitServerParam defines model for gitServerParam.
 type GitServerParam = string

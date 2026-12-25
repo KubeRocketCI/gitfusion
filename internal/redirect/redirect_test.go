@@ -26,8 +26,6 @@ func replaceDefaultTransport(t *testing.T, transport http.RoundTripper) {
 	http.DefaultTransport = transport
 }
 
-// answerWithRedirect makes the Git server answer /api with status and location, and each other path with 200.
-// It returns the addresses of the requests, without the first one.
 func answerWithRedirect(t *testing.T, status int, location string) *[]string {
 	t.Helper()
 

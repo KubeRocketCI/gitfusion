@@ -10,16 +10,13 @@ import (
 
 const schemeHTTPS = "https"
 
-// NewClient returns an HTTP client for requests that carry a GitServer token. It has no cookie jar and no timeout.
+// NewClient returns an HTTP client for requests that carry a GitServer token.
 func NewClient() *http.Client {
 	return &http.Client{Transport: guard{}}
 }
 
-// guard refuses an unsafe redirect in the transport.
-//   - net/http does not remove the token for another host when the token is in PRIVATE-TOKEN (GitLab), or when
-//     a transport sets Authorization (go-github).
-//   - http.Client.CheckRedirect is not safe for this: net/http puts the raw Location header, with its user-info
-//     and query, into the error.
+// net/http sends PRIVATE-TOKEN (GitLab), and Authorization set by a transport (go-github), also to another host.
+// An error from http.Client.CheckRedirect contains the raw Location header, with its user-info and query.
 type guard struct{}
 
 func (guard) RoundTrip(req *http.Request) (*http.Response, error) {
