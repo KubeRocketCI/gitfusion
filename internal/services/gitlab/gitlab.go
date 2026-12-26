@@ -16,12 +16,15 @@ import (
 
 	gferrors "github.com/KubeRocketCI/gitfusion/internal/errors"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
+	"github.com/KubeRocketCI/gitfusion/internal/redirect"
 	"github.com/KubeRocketCI/gitfusion/internal/services/krci"
 )
 
 // newGitlabClient builds a go-gitlab client for the given git server settings.
 func newGitlabClient(settings krci.GitServerSettings) (*gitlab.Client, error) {
-	return gitlab.NewClient(settings.Token, gitlab.WithBaseURL(settings.Url))
+	return gitlab.NewClient(
+		settings.Token, gitlab.WithBaseURL(settings.Url), gitlab.WithHTTPClient(redirect.NewClient()),
+	)
 }
 
 // maxTraceBytes caps the job trace read to prevent OOM on runaway logs (4 MiB).
@@ -425,7 +428,8 @@ func (g *GitlabProvider) GetJobTrace(
 
 	req.Header.Set("PRIVATE-TOKEN", settings.Token)
 
-	httpClient := &http.Client{Timeout: traceRequestTimeout}
+	httpClient := redirect.NewClient()
+	httpClient.Timeout = traceRequestTimeout
 
 	resp, err := httpClient.Do(req)
 	if err != nil {

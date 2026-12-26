@@ -17,6 +17,7 @@ import (
 
 	gferrors "github.com/KubeRocketCI/gitfusion/internal/errors"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
+	"github.com/KubeRocketCI/gitfusion/internal/redirect"
 	"github.com/KubeRocketCI/gitfusion/internal/services/common"
 	"github.com/KubeRocketCI/gitfusion/internal/services/krci"
 	bitbucketpkg "github.com/KubeRocketCI/gitfusion/pkg/bitbucket"
@@ -89,7 +90,7 @@ type BitbucketService struct {
 // Keep the HTTP client without a cookie jar: cookies must not cross credentials.
 func NewBitbucketProvider() *BitbucketService {
 	return &BitbucketService{
-		httpClient: resty.New().SetCookieJar(nil),
+		httpClient: resty.NewWithClient(redirect.NewClient()),
 	}
 }
 

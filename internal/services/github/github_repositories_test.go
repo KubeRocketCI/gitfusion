@@ -418,7 +418,7 @@ func TestGitHubProviderRedirectSchemeAndPort(t *testing.T) {
 		},
 		{
 			name:   "another host",
-			apiURL: "https://ghe.example.com", location: "https://login.example.com/x",
+			apiURL: "https://ghe.example.com", location: "https://usr:s3cret@login.example.com/x?sig=s3cret",
 			refusal: "redirect to another host or port: https://login.example.com",
 		},
 		{
@@ -443,8 +443,11 @@ func TestGitHubProviderRedirectSchemeAndPort(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var requested []string
 
-			provider := NewGitHubProvider()
-			provider.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			original := http.DefaultTransport
+
+			t.Cleanup(func() { http.DefaultTransport = original })
+
+			http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				requested = append(requested, r.URL.String())
 
 				w := httptest.NewRecorder()
@@ -457,7 +460,7 @@ func TestGitHubProviderRedirectSchemeAndPort(t *testing.T) {
 				return w.Result(), nil
 			})
 
-			_, err := provider.GetRepository(
+			_, err := NewGitHubProvider().GetRepository(
 				context.Background(), "acme", "api", krci.GitServerSettings{Url: tt.apiURL, Token: "test-token"},
 			)
 
@@ -468,7 +471,9 @@ func TestGitHubProviderRedirectSchemeAndPort(t *testing.T) {
 				return
 			}
 
-			assert.ErrorContains(t, err, tt.refusal)
+			require.ErrorContains(t, err, tt.refusal)
+			assert.NotContains(t, err.Error(), "s3cret")
+			assert.NotContains(t, err.Error(), "test-token")
 			assert.Len(t, requested, 1, "the refused location gets no request")
 		})
 	}

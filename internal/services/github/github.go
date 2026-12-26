@@ -13,6 +13,7 @@ import (
 
 	gferrors "github.com/KubeRocketCI/gitfusion/internal/errors"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
+	"github.com/KubeRocketCI/gitfusion/internal/redirect"
 	"github.com/KubeRocketCI/gitfusion/internal/services/krci"
 	gfgithub "github.com/KubeRocketCI/gitfusion/pkg/github"
 )
@@ -57,42 +58,7 @@ type GitHubProvider struct {
 }
 
 func NewGitHubProvider() *GitHubProvider {
-	return &GitHubProvider{httpClient: &http.Client{CheckRedirect: refuseUnsafeRedirect}}
-}
-
-const maxRedirects = 10
-
-// refuseUnsafeRedirect keeps the token on the host and port of the GitServer and refuses https to http: go-github
-// sets Authorization in the transport, so net/http cannot remove it on a redirect.
-func refuseUnsafeRedirect(req *http.Request, via []*http.Request) error {
-	from := via[0].URL
-
-	if from.Scheme == "https" && req.URL.Scheme == "http" {
-		return fmt.Errorf("%s answered with a redirect from https to http", from.Host)
-	}
-
-	if !strings.EqualFold(req.URL.Hostname(), from.Hostname()) || effectivePort(req.URL) != effectivePort(from) {
-		return fmt.Errorf("%s answered with a redirect to another host or port: %s://%s",
-			from.Host, req.URL.Scheme, req.URL.Host)
-	}
-
-	if len(via) >= maxRedirects {
-		return fmt.Errorf("stopped after %d redirects", maxRedirects)
-	}
-
-	return nil
-}
-
-func effectivePort(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		return port
-	}
-
-	if u.Scheme == "https" {
-		return "443"
-	}
-
-	return "80"
+	return &GitHubProvider{httpClient: redirect.NewClient()}
 }
 
 func (g *GitHubProvider) newClient(settings krci.GitServerSettings) (*github.Client, error) {
