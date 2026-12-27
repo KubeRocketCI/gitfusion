@@ -3,7 +3,6 @@ package bitbucket
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,7 +25,7 @@ import (
 // defaultBitbucketAPIURL is the Bitbucket Cloud REST API base URL for requests sent without go-bitbucket.
 // go-bitbucket clients from newClient default to the same URL; BITBUCKET_API_BASE_URL overrides it for them only.
 // A configurable API URL (e.g. settings.Url for Bitbucket Data Center): change this constant and newClient
-// (bitbucket.NewBasicAuthWithBaseUrlStr) together.
+// (bitbucket.NewOAuthbearerTokenWithBaseUrlStr) together.
 const defaultBitbucketAPIURL = "https://api.bitbucket.org/2.0"
 
 // bitbucketStatusCode returns the HTTP status code of a go-bitbucket *UnexpectedResponseStatusError
@@ -94,15 +93,33 @@ func NewBitbucketProvider() *BitbucketService {
 	}
 }
 
-// newClient returns a go-bitbucket client for the credentials in settings.Token.
-// Create every go-bitbucket client here: it sends requests through the service HTTP client.
-func (b *BitbucketService) newClient(settings krci.GitServerSettings) (*bitbucket.Client, error) {
-	username, password, err := decodeBitbucketToken(settings.Token)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode bitbucket token: %w", err)
+// With an empty token, go-bitbucket and resty send the request without a credential.
+func apiToken(settings krci.GitServerSettings) (string, error) {
+	token := strings.TrimSpace(settings.Token)
+	if token == "" {
+		return "", errors.New("bitbucket token is empty")
 	}
 
-	client, err := bitbucket.NewBasicAuth(username, password)
+	return token, nil
+}
+
+func (b *BitbucketService) newRequest(ctx context.Context, settings krci.GitServerSettings) (*resty.Request, error) {
+	token, err := apiToken(settings)
+	if err != nil {
+		return nil, err
+	}
+
+	return b.httpClient.R().SetContext(ctx).SetAuthToken(token), nil
+}
+
+// Create every go-bitbucket client here: it sends requests through the service HTTP client.
+func (b *BitbucketService) newClient(settings krci.GitServerSettings) (*bitbucket.Client, error) {
+	token, err := apiToken(settings)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := bitbucket.NewOAuthbearerToken(token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create bitbucket client: %w", err)
 	}
@@ -207,7 +224,7 @@ func (b *BitbucketService) ListUserOrganizations(
 	ctx context.Context,
 	settings krci.GitServerSettings,
 ) ([]models.Organization, error) {
-	username, password, err := decodeBitbucketToken(settings.Token)
+	request, err := b.newRequest(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -216,9 +233,7 @@ func (b *BitbucketService) ListUserOrganizations(
 
 	var bbResp bitbucketWorkspacesResponse
 
-	resp, err := b.httpClient.R().
-		SetContext(ctx).
-		SetBasicAuth(username, password).
+	resp, err := request.
 		SetResult(&bbResp).
 		Get(apiURL)
 	if err != nil {
@@ -350,9 +365,9 @@ func (b *BitbucketService) ListPullRequests(
 	settings krci.GitServerSettings,
 	opts models.PullRequestListOptions,
 ) (*models.PullRequestsResponse, error) {
-	username, password, err := decodeBitbucketToken(settings.Token)
+	request, err := b.newRequest(ctx, settings)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode bitbucket token: %w", err)
+		return nil, err
 	}
 
 	apiURL := fmt.Sprintf("%s/repositories/%s/%s/pullrequests",
@@ -380,9 +395,7 @@ func (b *BitbucketService) ListPullRequests(
 
 	var bbResp bitbucketPRResponse
 
-	resp, err := b.httpClient.R().
-		SetContext(ctx).
-		SetBasicAuth(username, password).
+	resp, err := request.
 		SetQueryParamsFromValues(queryParams).
 		SetResult(&bbResp).
 		Get(apiURL)
@@ -505,21 +518,6 @@ func convertBitbucketRepoToRepository(repo *bitbucket.Repository) *models.Reposi
 	}
 }
 
-func decodeBitbucketToken(token string) (username, password string, err error) {
-	decodedToken, err := base64.StdEncoding.DecodeString(token)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to decode token: %w", err)
-	}
-
-	basicAuth := strings.Split(string(decodedToken), ":")
-
-	if len(basicAuth) != 2 {
-		return "", "", fmt.Errorf("invalid token format")
-	}
-
-	return basicAuth[0], basicAuth[1], nil
-}
-
 type bitbucketPipelinesResponse struct {
 	Size    int                 `json:"size"`
 	Page    int                 `json:"page"`
@@ -567,11 +565,6 @@ func (b *BitbucketService) ListPipelines(
 	settings krci.GitServerSettings,
 	opts models.PipelineListOptions,
 ) (*models.PipelinesResponse, error) {
-	username, password, err := decodeBitbucketToken(settings.Token)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode bitbucket token: %w", err)
-	}
-
 	workspace, repoSlug, err := common.SplitProject(project)
 	if err != nil {
 		return nil, err
@@ -589,14 +582,17 @@ func (b *BitbucketService) ListPipelines(
 		}, nil
 	}
 
+	request, err := b.newRequest(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	apiURL := fmt.Sprintf("%s/repositories/%s/%s/pipelines/",
 		defaultBitbucketAPIURL, url.PathEscape(workspace), url.PathEscape(repoSlug))
 
 	var bbResp bitbucketPipelinesResponse
 
-	resp, err := b.httpClient.R().
-		SetContext(ctx).
-		SetBasicAuth(username, password).
+	resp, err := request.
 		SetQueryParamsFromValues(bitbucketPipelinesQuery(opts)).
 		SetResult(&bbResp).
 		Get(apiURL)

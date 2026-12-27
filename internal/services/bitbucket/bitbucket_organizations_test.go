@@ -29,7 +29,7 @@ func TestBitbucketServiceListUserOrganizationsSuccess(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/2.0/user/workspaces", r.URL.Path)
-		assert.NotEmpty(t, r.Header.Get("Authorization"))
+		assertBitbucketTestAuth(t, r)
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -164,18 +164,4 @@ func TestBitbucketServiceListUserOrganizationsServerError(t *testing.T) {
 	assert.Nil(t, result)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
-}
-
-func TestBitbucketServiceListUserOrganizationsInvalidToken(t *testing.T) {
-	svc := &BitbucketService{
-		httpClient: resty.New(),
-	}
-
-	result, err := svc.ListUserOrganizations(context.Background(), krci.GitServerSettings{
-		Token: "not-valid-base64!!!",
-	})
-
-	assert.Nil(t, result)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to decode token")
 }

@@ -510,20 +510,6 @@ func TestBitbucketServiceListPipelinesSkippedStatus(t *testing.T) {
 	}, result)
 }
 
-func TestBitbucketServiceListPipelinesInvalidToken(t *testing.T) {
-	svc := NewBitbucketProvider()
-
-	_, err := svc.ListPipelines(
-		context.Background(),
-		"owner/repo",
-		krci.GitServerSettings{Token: "not-valid-base64!!!"},
-		models.PipelineListOptions{Page: 1, PerPage: 20},
-	)
-
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to decode bitbucket token")
-}
-
 func TestBitbucketServiceListPipelinesInvalidTimestamp(t *testing.T) {
 	pipelinesJSON := `{
 		"size": 1,
