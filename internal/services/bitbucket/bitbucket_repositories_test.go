@@ -116,14 +116,10 @@ func bitbucketTestSettings() krci.GitServerSettings {
 	return krci.GitServerSettings{Token: testBitbucketToken()}
 }
 
-// assertBitbucketTestAuth checks the request carries the credentials of bitbucketTestSettings.
 func assertBitbucketTestAuth(t *testing.T, r *http.Request) {
 	t.Helper()
 
-	user, pass, ok := r.BasicAuth()
-	assert.True(t, ok)
-	assert.Equal(t, testBitbucketUser, user)
-	assert.Equal(t, testBitbucketPass, pass)
+	assert.Equal(t, []string{"Bearer " + testBitbucketToken()}, r.Header.Values("Authorization"))
 }
 
 func bitbucketRepoJSON(name, owner string) map[string]any {
@@ -317,21 +313,6 @@ func TestBitbucketServiceClientCallsMapAPIErrors(t *testing.T) {
 				assertBitbucketError(t, err, tt)
 			})
 		}
-	}
-}
-
-// Invalid-input tests serve an empty mux: a call that passes validation reaches it, not api.bitbucket.org.
-func TestBitbucketServiceClientCallsRejectInvalidToken(t *testing.T) {
-	for _, c := range bitbucketClientCalls() {
-		t.Run(c.name, func(t *testing.T) {
-			svc := newBitbucketTestService(t, http.NewServeMux())
-
-			got, err := c.call(svc, krci.GitServerSettings{Token: "not-valid-base64!!!"})
-
-			assert.Nil(t, got)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "failed to decode bitbucket token")
-		})
 	}
 }
 

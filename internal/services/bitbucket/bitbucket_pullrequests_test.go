@@ -2,7 +2,6 @@ package bitbucket
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -222,13 +221,8 @@ func TestBitbucketPRFieldMapping(t *testing.T) {
 	assert.Equal(t, "2026-02-02T12:45:00.000000+00:00", pr.UpdatedOn)
 }
 
-const (
-	testBitbucketUser = "user"
-	testBitbucketPass = "pass"
-)
-
 func testBitbucketToken() string {
-	return base64.StdEncoding.EncodeToString([]byte(testBitbucketUser + ":" + testBitbucketPass))
+	return "raw-api-token_x=1A2B3C4D"
 }
 
 // newTestBitbucketPR creates a bitbucketPR with the given fields populated.
@@ -640,21 +634,6 @@ func TestBitbucketServiceListPullRequestsEmptyNewFields(t *testing.T) {
 	require.NotNil(t, pr.Draft, "draft should not be nil even when false")
 	assert.False(t, *pr.Draft, "draft should be false")
 	assert.Nil(t, pr.CommitSha, "empty commit hash should be nil")
-}
-
-func TestBitbucketServiceListPullRequestsInvalidToken(t *testing.T) {
-	svc := NewBitbucketProvider()
-
-	_, err := svc.ListPullRequests(
-		context.Background(),
-		"owner",
-		"repo",
-		krci.GitServerSettings{Token: "not-valid-base64!!!"},
-		models.PullRequestListOptions{State: "open", Page: 1, PerPage: 20},
-	)
-
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to decode bitbucket token")
 }
 
 func TestBitbucketServiceListPullRequestsInvalidTimestamp(t *testing.T) {

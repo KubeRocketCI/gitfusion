@@ -35,7 +35,7 @@ func serveDefaultTransport(t *testing.T, handler http.HandlerFunc) {
 	})
 }
 
-func redirectedBitbucketCalls(t *testing.T) []bitbucketClientCall {
+func allBitbucketCalls(t *testing.T) []bitbucketClientCall {
 	t.Helper()
 
 	return append(bitbucketClientCalls(),
@@ -89,7 +89,7 @@ func TestBitbucketServiceCallsRedirect(t *testing.T) {
 		},
 	}
 
-	for _, c := range redirectedBitbucketCalls(t) {
+	for _, c := range allBitbucketCalls(t) {
 		for _, tt := range tests {
 			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
 				var moved int
@@ -120,7 +120,6 @@ func TestBitbucketServiceCallsRedirect(t *testing.T) {
 				assert.Zero(t, moved, "requests that reached the new address")
 				require.ErrorContains(t, err, tt.refusal)
 				assert.NotContains(t, err.Error(), "s3cret")
-				assert.NotContains(t, err.Error(), testBitbucketPass)
 				assert.NotContains(t, err.Error(), testBitbucketToken())
 			})
 		}
