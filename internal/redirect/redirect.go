@@ -63,7 +63,7 @@ func check(req *http.Request, resp *http.Response) error {
 		return fmt.Errorf("%s answered with a redirect from https to %s", from.Host, to.Scheme)
 	}
 
-	if !strings.EqualFold(to.Hostname(), from.Hostname()) || effectivePort(to) != effectivePort(from) {
+	if !SameHostAndPort(to, from) {
 		return fmt.Errorf("%s answered with a redirect to another host or port: %s://%s", from.Host, to.Scheme, to.Host)
 	}
 
@@ -74,6 +74,10 @@ func check(req *http.Request, resp *http.Response) error {
 	}
 
 	return nil
+}
+
+func SameHostAndPort(a, b *url.URL) bool {
+	return strings.EqualFold(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
 }
 
 func isRead(method string) bool {

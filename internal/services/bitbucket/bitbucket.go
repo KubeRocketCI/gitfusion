@@ -124,7 +124,14 @@ func (b *BitbucketService) newClient(settings krci.GitServerSettings) (*bitbucke
 		return nil, fmt.Errorf("failed to create bitbucket client: %w", err)
 	}
 
-	client.HttpClient = b.httpClient.GetClient()
+	api, err := url.Parse(client.GetApiBaseURL())
+	if err != nil {
+		return nil, fmt.Errorf("invalid bitbucket API base URL: %w", err)
+	}
+
+	httpClient := *b.httpClient.GetClient()
+	httpClient.Transport = apiHostTransport{api: api, next: httpClient.Transport}
+	client.HttpClient = &httpClient
 
 	return client, nil
 }
@@ -150,7 +157,7 @@ func (b *BitbucketService) GetRepository(
 			return nil, fmt.Errorf("repository %s/%s: %w: %w", owner, repo, sentinel, withBitbucketBody(err))
 		}
 
-		return nil, fmt.Errorf("failed to get repository %s/%s: %w", owner, repo, err)
+		return nil, fmt.Errorf("failed to get repository %s/%s: %w", owner, repo, withoutRefusedAddress(err))
 	}
 
 	return convertBitbucketRepoToRepository(repository), nil
@@ -178,7 +185,7 @@ func (b *BitbucketService) ListRepositories(
 			return nil, fmt.Errorf("account %s: %w: %w", account, sentinel, withBitbucketBody(err))
 		}
 
-		return nil, fmt.Errorf("failed to list repositories for account %s: %w", account, err)
+		return nil, fmt.Errorf("failed to list repositories for account %s: %w", account, withoutRefusedAddress(err))
 	}
 
 	result := make([]models.Repository, 0, len(repositories.Items))
@@ -296,7 +303,7 @@ func (b *BitbucketService) ListBranches(
 				return nil, fmt.Errorf("repository %s/%s: %w: %w", owner, repo, sentinel, withBitbucketBody(err))
 			}
 
-			return nil, fmt.Errorf("failed to list branches: %w", err)
+			return nil, fmt.Errorf("failed to list branches: %w", withoutRefusedAddress(err))
 		}
 
 		result = append(result, models.Branch{
