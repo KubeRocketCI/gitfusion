@@ -317,16 +317,26 @@ func TestBitbucketServiceClientCallsMapAPIErrors(t *testing.T) {
 }
 
 func TestBitbucketServiceClientCallsRejectInvalidAPIBaseURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		wantErr string
+	}{
+		{name: "not a URL", baseURL: "://invalid", wantErr: "failed to create bitbucket client"},
+		{name: "no scheme", baseURL: "api.example.com/2.0", wantErr: "invalid bitbucket API base URL"},
+	}
+
 	for _, c := range bitbucketClientCalls() {
-		t.Run(c.name, func(t *testing.T) {
-			svc := newBitbucketTestService(t, http.NewServeMux())
-			t.Setenv("BITBUCKET_API_BASE_URL", "://invalid")
+		for _, tt := range tests {
+			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
+				svc := newBitbucketTestService(t, http.NewServeMux())
+				t.Setenv("BITBUCKET_API_BASE_URL", tt.baseURL)
 
-			got, err := c.call(svc, bitbucketTestSettings())
+				got, err := c.call(svc, bitbucketTestSettings())
 
-			assert.Nil(t, got)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "failed to create bitbucket client")
-		})
+				assert.Nil(t, got)
+				require.ErrorContains(t, err, tt.wantErr)
+			})
+		}
 	}
 }
