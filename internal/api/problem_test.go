@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	codebaseApi "github.com/epam/edp-codebase-operator/v2/api/v1"
-	codebaseUtil "github.com/epam/edp-codebase-operator/v2/pkg/util"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/httplog/v2"
 	"github.com/stretchr/testify/assert"
@@ -392,7 +393,7 @@ func (c *getCounter) Get(
 //   - bitbucket-server: Bitbucket with a token.
 //
 // A request to these servers must not leave the test:
-//   - github-server: use only the routes that GitHub does not support, or set GitHost to a local server.
+//   - github-server: use only the routes that GitHub does not support, or set URL to a local address.
 //   - bitbucket-server: set BITBUCKET_API_BASE_URL to a local server and use only the repository and branch
 //     routes. The other routes ignore the variable.
 //   - The other servers fail before a provider call.
@@ -408,7 +409,7 @@ func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: fixtureNamespace},
 			Spec: codebaseApi.GitServerSpec{
 				GitProvider: provider,
-				GitHost:     name + ".example.com",
+				URL:         "https://" + name + ".example.com",
 				SecretRef:   &codebaseApi.GitServerSecretRef{Name: name + "-secret"},
 			},
 		}
@@ -424,21 +425,58 @@ func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 	noSecretRefServer := newGitServer(noSecretRefServerName, codebaseApi.GitProviderGithub)
 	noSecretRefServer.Spec.SecretRef = nil
 
+	bitbucketServer := newGitServer(bitbucketServerName, codebaseApi.GitProviderBitbucket)
+	bitbucketServer.Spec.URL = "https://bitbucket.org"
+
 	counter := &getCounter{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		newGitServer(gerritServerName, codebaseApi.GitProviderGerrit), newSecret(gerritServerName, tokenlessData),
 		newGitServer(gerritNoSecretServerName, codebaseApi.GitProviderGerrit),
 		newGitServer(githubServerName, codebaseApi.GitProviderGithub),
-		newSecret(githubServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
+		newSecret(githubServerName, map[string][]byte{"token": []byte("t0ken")}),
 		newGitServer(brokenServerName, codebaseApi.GitProviderGithub),
 		noSecretRefServer,
 		newGitServer(tokenlessServerName, codebaseApi.GitProviderGithub), newSecret(tokenlessServerName, tokenlessData),
-		newGitServer(bitbucketServerName, codebaseApi.GitProviderBitbucket),
-		newSecret(bitbucketServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
+		bitbucketServer,
+		newSecret(bitbucketServerName, map[string][]byte{"token": []byte("t0ken")}),
 	).Build()}
 
 	server, _ := buildServer(counter, fixtureNamespace)
 
 	return server, counter
+}
+
+// The count includes connections whose TLS handshake fails.
+func newConnectionCounter(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+
+	var connections atomic.Int32
+
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	// A request on a reused connection is not a new connection.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+
+	return server.Listener.Addr().String(), &connections
+}
+
+func updateFixtureGitServer(t *testing.T, c client.Client, gitProvider, serverURL string) {
+	t.Helper()
+
+	var gitServer codebaseApi.GitServer
+
+	key := client.ObjectKey{Namespace: fixtureNamespace, Name: githubServerName}
+	require.NoError(t, c.Get(t.Context(), key, &gitServer))
+
+	gitServer.Spec.GitProvider = gitProvider
+	gitServer.Spec.URL = serverURL
+
+	require.NoError(t, c.Update(t.Context(), &gitServer))
 }
 
 func TestNewHTTPHandlerServiceBackedErrorResponses(t *testing.T) {
@@ -651,27 +689,11 @@ func TestNewHTTPHandlerRefusesUnsafeGitHubNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var (
-				logs     bytes.Buffer
-				requests int
-			)
+			var logs bytes.Buffer
 
-			gitHubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				requests++
-
-				w.WriteHeader(http.StatusNotFound)
-			}))
-			t.Cleanup(gitHubAPI.Close)
-
+			gitHubHost, connections := newConnectionCounter(t)
 			server, counter := newServiceBackedServer(t)
-
-			var gitServer codebaseApi.GitServer
-
-			key := client.ObjectKey{Namespace: fixtureNamespace, Name: githubServerName}
-			require.NoError(t, counter.Client.Get(t.Context(), key, &gitServer))
-
-			gitServer.Spec.GitHost = gitHubAPI.URL
-			require.NoError(t, counter.Update(t.Context(), &gitServer))
+			updateFixtureGitServer(t, counter.Client, codebaseApi.GitProviderGithub, "https://"+gitHubHost)
 
 			handler := NewHTTPHandler(newStrictHandler(server), newRequestLogRouter(&logs))
 
@@ -681,7 +703,78 @@ func TestNewHTTPHandlerRefusesUnsafeGitHubNames(t *testing.T) {
 			line := requireProblemResponse(t, rec, &logs, http.StatusBadRequest, tt.detail)
 			assert.NotContains(t, line.Error, "cret")
 			assert.NotContains(t, line.Error, "t0ken")
-			assert.Zero(t, requests, "requests that reached the GitHub API")
+			assert.Zero(t, connections.Load(), "connections to the GitHub API")
+		})
+	}
+}
+
+// The tests that expect zero connections are valid only while newConnectionCounter counts a provider request.
+func TestNewHTTPHandlerConnectsToGitServerURL(t *testing.T) {
+	for _, gitProvider := range []string{codebaseApi.GitProviderGithub, codebaseApi.GitProviderGitlab} {
+		t.Run(gitProvider, func(t *testing.T) {
+			local, connections := newConnectionCounter(t)
+			server, counter := newServiceBackedServer(t)
+			updateFixtureGitServer(t, counter.Client, gitProvider, "https://"+local)
+
+			handler := NewHTTPHandler(newStrictHandler(server), newRequestLogRouter(&bytes.Buffer{}))
+
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(
+				http.MethodGet, "/api/v1/repositories?owner=o&gitServer="+githubServerName, nil,
+			))
+
+			assert.Positive(t, connections.Load(), "connections to the git provider")
+			assert.Equal(t, 1, counter.secrets, "Secret reads")
+		})
+	}
+}
+
+func TestNewHTTPHandlerRefusesGitServerURL(t *testing.T) {
+	const marker = "url-s3cret"
+
+	local, connections := newConnectionCounter(t)
+	t.Setenv("BITBUCKET_API_BASE_URL", "http://"+local)
+
+	tests := []struct {
+		name        string
+		gitProvider string
+		serverURL   string
+	}{
+		{"github http", codebaseApi.GitProviderGithub, "http://" + local},
+		{"github path", codebaseApi.GitProviderGithub, "https://" + local + "/" + marker},
+		{"github credentials", codebaseApi.GitProviderGithub, "https://bot:" + marker + "@" + local},
+		{"github port 443", codebaseApi.GitProviderGithub, "https://127.0.0.1:443"},
+		{"github empty", codebaseApi.GitProviderGithub, ""},
+		{"gitlab http", codebaseApi.GitProviderGitlab, "http://" + local},
+		{"gitlab path", codebaseApi.GitProviderGitlab, "https://" + local + "/" + marker},
+		{"gitlab credentials", codebaseApi.GitProviderGitlab, "https://bot:" + marker + "@" + local},
+		{"gitlab port 443", codebaseApi.GitProviderGitlab, "https://127.0.0.1:443"},
+		{"gitlab empty", codebaseApi.GitProviderGitlab, ""},
+		{"bitbucket other host", codebaseApi.GitProviderBitbucket, "https://" + marker + ".example.com"},
+		{"bitbucket empty", codebaseApi.GitProviderBitbucket, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+
+			server, counter := newServiceBackedServer(t)
+			updateFixtureGitServer(t, counter.Client, tt.gitProvider, tt.serverURL)
+
+			handler := NewHTTPHandler(newStrictHandler(server), newRequestLogRouter(&logs))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(
+				http.MethodGet, "/api/v1/repositories?owner=o&gitServer="+githubServerName, nil,
+			))
+
+			assert.Zero(t, connections.Swap(0), "connections to the git provider")
+			assert.Zero(t, counter.secrets, "Secret reads")
+
+			line := requireProblemResponse(t, rec, &logs, http.StatusInternalServerError, genericDetail)
+			assert.Contains(t, line.Error, "GitServer "+githubServerName)
+			assert.Contains(t, line.Error, "spec.url")
+			assert.NotContains(t, logs.String(), marker)
+			assert.NotContains(t, logs.String(), local)
 		})
 	}
 }

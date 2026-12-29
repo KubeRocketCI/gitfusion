@@ -7,7 +7,6 @@ import (
 	"time"
 
 	codebaseApi "github.com/epam/edp-codebase-operator/v2/api/v1"
-	codebaseUtil "github.com/epam/edp-codebase-operator/v2/pkg/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viccon/sturdyc"
@@ -79,12 +78,12 @@ func tokenSecretName(gitServerName string) string {
 }
 
 // newGitServer returns a GitServer in testNamespace that references tokenSecretName(name).
-func newGitServer(name, provider, host string) *codebaseApi.GitServer {
+func newGitServer(name, provider, serverURL string) *codebaseApi.GitServer {
 	return &codebaseApi.GitServer{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 		Spec: codebaseApi.GitServerSpec{
 			GitProvider: provider,
-			GitHost:     host,
+			URL:         serverURL,
 			SecretRef:   &codebaseApi.GitServerSecretRef{Name: tokenSecretName(name)},
 		},
 	}
@@ -93,7 +92,7 @@ func newGitServer(name, provider, host string) *codebaseApi.GitServer {
 func newTokenSecret(gitServerName, token string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: tokenSecretName(gitServerName), Namespace: testNamespace},
-		Data:       map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte(token)},
+		Data:       map[string][]byte{secretTokenField: []byte(token)},
 	}
 }
 
@@ -106,36 +105,38 @@ func newTokenlessSecret(gitServerName string) *corev1.Secret {
 }
 
 func gitServerFixture() (*codebaseApi.GitServer, *corev1.Secret) {
-	return newGitServer("gitlab", codebaseApi.GitProviderGitlab, "gitlab.example.com"), newTokenSecret("gitlab", "t0ken")
+	return newGitServer("gitlab", codebaseApi.GitProviderGitlab, "https://gitlab.example.com"),
+		newTokenSecret("gitlab", "t0ken")
 }
 
 func allowAll(string) error { return nil }
 
-func TestResolve_GitHubAPIURL(t *testing.T) {
+func TestResolve_ProviderAPIURL(t *testing.T) {
 	tests := []struct {
 		name      string
-		host      string
-		httpsPort int32
+		provider  string
+		serverURL string
 		want      string
 	}{
-		{name: "github.com", host: "github.com", httpsPort: 443, want: "https://api.github.com"},
-		{name: "github.com, other port", host: "github.com", httpsPort: 8443, want: "https://api.github.com"},
-		{name: "enterprise server, default port", host: "ghe.example.com", httpsPort: 443,
-			want: "https://ghe.example.com/api/v3"},
-		{name: "enterprise server, no port", host: "ghe.example.com", want: "https://ghe.example.com/api/v3"},
-		{name: "enterprise server, other port", host: "ghe.example.com", httpsPort: 8443,
-			want: "https://ghe.example.com:8443/api/v3"},
-		{name: "enterprise server, host with protocol", host: "http://ghe.example.com", httpsPort: 8080,
-			want: "http://ghe.example.com:8080/api/v3"},
+		{"github.com", codebaseApi.GitProviderGithub, "https://github.com", "https://api.github.com"},
+		{"github enterprise", codebaseApi.GitProviderGithub,
+			"https://ghe.example.com", "https://ghe.example.com/api/v3"},
+		{"github enterprise with port", codebaseApi.GitProviderGithub,
+			"https://ghe.example.com:8443", "https://ghe.example.com:8443/api/v3"},
+		{"gitlab", codebaseApi.GitProviderGitlab, "https://gitlab.example.com", "https://gitlab.example.com"},
+		{"gitlab with port", codebaseApi.GitProviderGitlab,
+			"https://gitlab.example.com:8443", "https://gitlab.example.com:8443"},
+		{"bitbucket", codebaseApi.GitProviderBitbucket, "https://bitbucket.org", "https://api.bitbucket.org/2.0"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gs := newGitServer("github", codebaseApi.GitProviderGithub, tt.host)
-			gs.Spec.HttpsPort = tt.httpsPort
-			svc, _ := newTestService(t, gs, newTokenSecret("github", "t0ken"))
+			svc, _ := newTestService(t,
+				newGitServer("gs", tt.provider, tt.serverURL),
+				newTokenSecret("gs", "t0ken"),
+			)
 
-			settings, err := svc.Resolve(context.Background(), "github", allowAll)
+			settings, err := svc.Resolve(context.Background(), "gs", allowAll)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, settings.Url)
@@ -153,6 +154,33 @@ func TestResolve_WithoutSecretRefFailsAndReadsNoSecret(t *testing.T) {
 	require.EqualError(t, err, "GitServer gitlab has no secretRef: set spec.secretRef.name, see the GitServer status")
 	assert.NotErrorIs(t, err, gferrors.ErrNotFound)
 	assert.Zero(t, cc.secretGets)
+}
+
+func TestResolve_UsesCorrectedURLAfter60Seconds(t *testing.T) {
+	gs, secret := gitServerFixture()
+	gs.Spec.URL = "http://gitlab.example.com"
+	clock := sturdyc.NewTestClock(time.Now())
+	_, cc := newTestService(t, gs, secret)
+	svc := NewGitServerService(cc, testNamespace, sturdyc.WithClock(clock), sturdyc.WithNoContinuousEvictions())
+
+	for range 2 {
+		settings, err := svc.Resolve(context.Background(), "gitlab", allowAll)
+
+		require.ErrorContains(t, err, "GitServer gitlab: spec.url ")
+		assert.Empty(t, settings)
+		assert.Zero(t, cc.secretGets)
+	}
+
+	corrected := &codebaseApi.GitServer{}
+	require.NoError(t, cc.Get(context.Background(), client.ObjectKeyFromObject(gs), corrected))
+	corrected.Spec.URL = "https://gitlab.example.com"
+	require.NoError(t, cc.Update(context.Background(), corrected))
+	clock.Add(61 * time.Second)
+
+	settings, err := svc.Resolve(context.Background(), "gitlab", allowAll)
+
+	require.NoError(t, err)
+	assert.Equal(t, "https://gitlab.example.com", settings.Url)
 }
 
 func TestResolve_CachesAcrossCalls(t *testing.T) {
@@ -189,7 +217,7 @@ func TestResolve_UsesRotatedTokenAfter60Seconds(t *testing.T) {
 
 	rotated := &corev1.Secret{}
 	require.NoError(t, cc.Get(context.Background(), client.ObjectKeyFromObject(secret), rotated))
-	rotated.Data[codebaseUtil.GitServerSecretTokenField] = []byte("r0tated")
+	rotated.Data[secretTokenField] = []byte("r0tated")
 	require.NoError(t, cc.Update(context.Background(), rotated))
 
 	clock.Add(59 * time.Second)
@@ -215,8 +243,8 @@ func TestResolve_PassesGitProviderToCheck(t *testing.T) {
 	assert.Equal(t, codebaseApi.GitProviderGitlab, got)
 }
 
-func TestResolve_UnsupportedCheckWinsOverMissingSecretRef(t *testing.T) {
-	gs := newGitServer("gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com")
+func TestResolve_UnsupportedCheckWinsOverRefusedURLAndMissingSecretRef(t *testing.T) {
+	gs := newGitServer("gerrit", codebaseApi.GitProviderGerrit, "http://gerrit.example.com")
 	gs.Spec.SecretRef = nil
 	svc, _ := newTestService(t, gs)
 	unsupported := gferrors.UnsupportedOperation("gerrit", "listRepositories")
@@ -228,7 +256,7 @@ func TestResolve_UnsupportedCheckWinsOverMissingSecretRef(t *testing.T) {
 
 func TestResolve_UnsupportedCheckReadsNoSecret(t *testing.T) {
 	svc, cc := newTestService(t,
-		newGitServer("gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com"),
+		newGitServer("gerrit", codebaseApi.GitProviderGerrit, "https://gerrit.example.com"),
 		newTokenlessSecret("gerrit"),
 	)
 	unsupported := gferrors.UnsupportedOperation("gerrit", "listRepositories")
@@ -320,7 +348,7 @@ func TestResolve_SecretWithoutTokenFailsForEveryProvider(t *testing.T) {
 	} {
 		t.Run(provider, func(t *testing.T) {
 			svc, _ := newTestService(t,
-				newGitServer("gs", provider, provider+".example.com"),
+				newGitServer("gs", provider, "https://bitbucket.org"),
 				newTokenlessSecret("gs"),
 			)
 
@@ -332,12 +360,12 @@ func TestResolve_SecretWithoutTokenFailsForEveryProvider(t *testing.T) {
 }
 
 func TestGitServerNames_ListsGitServersInNamespaceWithoutReadingSecrets(t *testing.T) {
-	otherNamespace := newGitServer("other", codebaseApi.GitProviderGitlab, "gitlab.other.example.com")
+	otherNamespace := newGitServer("other", codebaseApi.GitProviderGitlab, "https://gitlab.other.example.com")
 	otherNamespace.Namespace = "other"
 	svc, cc := newTestService(t,
-		newGitServer("corp-gitlab", codebaseApi.GitProviderGitlab, "gitlab.example.com"),
+		newGitServer("corp-gitlab", codebaseApi.GitProviderGitlab, "https://gitlab.example.com"),
 		newTokenSecret("corp-gitlab", "gl-t0ken"),
-		newGitServer("corp-gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com"),
+		newGitServer("corp-gerrit", codebaseApi.GitProviderGerrit, "https://gerrit.example.com"),
 		newTokenlessSecret("corp-gerrit"),
 		otherNamespace,
 	)
@@ -370,7 +398,7 @@ func TestResolve_BuildsSettingsFromCurrentGitServer(t *testing.T) {
 	changed := &codebaseApi.GitServer{}
 	require.NoError(t, cc.Get(context.Background(), client.ObjectKeyFromObject(gs), changed))
 	changed.Spec.GitProvider = codebaseApi.GitProviderGithub
-	changed.Spec.GitHost = "github.com"
+	changed.Spec.URL = "https://github.com"
 	require.NoError(t, cc.Update(context.Background(), changed))
 	svc.gitServerCache.Delete("gitlab")
 

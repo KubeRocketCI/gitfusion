@@ -7,8 +7,6 @@ import (
 	"time"
 
 	codebaseApi "github.com/epam/edp-codebase-operator/v2/api/v1"
-	gitprovider "github.com/epam/edp-codebase-operator/v2/pkg/gitprovider"
-	codebaseUtil "github.com/epam/edp-codebase-operator/v2/pkg/util"
 	"github.com/viccon/sturdyc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,6 +20,8 @@ const (
 	cacheTTL      = 60 * time.Second
 	cacheCapacity = 200
 )
+
+const secretTokenField = "token"
 
 type GitServerService struct {
 	k8sClinet client.Client
@@ -56,8 +56,8 @@ func newCache[T any](opts ...sturdyc.Option) *sturdyc.Client[T] {
 	return sturdyc.New[T](cacheCapacity, numShards, cacheTTL, evictionPercentage, opts...)
 }
 
-// Resolve returns the settings of the named GitServer. Order: GitServer CR → check(gitProvider) → secretRef →
-// Secret + token.
+// Resolve returns the settings of the named GitServer. Order: GitServer CR → check(gitProvider) → url →
+// secretRef → Secret + token.
 // A GitServer that does not exist yields an error matching gferrors.ErrNotFound; a missing Secret does not.
 // An error from check is returned unchanged and the Secret is not read.
 func (g *GitServerService) Resolve(
@@ -74,6 +74,11 @@ func (g *GitServerService) Resolve(
 		return GitServerSettings{}, err
 	}
 
+	apiURL, err := gs.GetAPIURL()
+	if err != nil {
+		return GitServerSettings{}, err
+	}
+
 	secretName, err := gs.GetSecretName()
 	if err != nil {
 		return GitServerSettings{}, err
@@ -85,7 +90,7 @@ func (g *GitServerService) Resolve(
 	}
 
 	return GitServerSettings{
-		Url:           gitprovider.GetGitProviderAPIURL(gs),
+		Url:           apiURL,
 		Token:         token,
 		GitProvider:   gs.Spec.GitProvider,
 		GitServerName: gs.Name,
@@ -133,7 +138,7 @@ func (g *GitServerService) getToken(ctx context.Context, secretName string) (str
 			return "", err
 		}
 
-		token := string(secret.Data[codebaseUtil.GitServerSecretTokenField])
+		token := string(secret.Data[secretTokenField])
 		if token == "" {
 			return "", errors.New("git provider token is empty")
 		}
