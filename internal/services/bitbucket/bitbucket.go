@@ -2,6 +2,7 @@ package bitbucket
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -141,6 +142,10 @@ func (b *BitbucketService) GetRepository(
 	owner, repo string,
 	settings krci.GitServerSettings,
 ) (*models.Repository, error) {
+	if err := checkRepositoryPath(owner, repo); err != nil {
+		return nil, err
+	}
+
 	client, err := b.newClient(settings)
 	if err != nil {
 		return nil, err
@@ -169,6 +174,10 @@ func (b *BitbucketService) ListRepositories(
 	settings krci.GitServerSettings,
 	listOptions models.ListOptions,
 ) ([]models.Repository, error) {
+	if err := checkPathName(paramOwner, account); err != nil {
+		return nil, err
+	}
+
 	client, err := b.newClient(settings)
 	if err != nil {
 		return nil, err
@@ -277,6 +286,10 @@ func (b *BitbucketService) ListBranches(
 	settings krci.GitServerSettings,
 	_ models.ListOptions,
 ) ([]models.Branch, error) {
+	if err := checkRepositoryPath(owner, repo); err != nil {
+		return nil, err
+	}
+
 	client, err := b.newClient(settings)
 	if err != nil {
 		return nil, err
@@ -372,6 +385,10 @@ func (b *BitbucketService) ListPullRequests(
 	settings krci.GitServerSettings,
 	opts models.PullRequestListOptions,
 ) (*models.PullRequestsResponse, error) {
+	if err := checkRepositoryPath(owner, repo); err != nil {
+		return nil, err
+	}
+
 	request, err := b.newRequest(ctx, settings)
 	if err != nil {
 		return nil, err
@@ -574,6 +591,10 @@ func (b *BitbucketService) ListPipelines(
 ) (*models.PipelinesResponse, error) {
 	workspace, repoSlug, err := common.SplitProject(project)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := cmp.Or(checkPathName(paramProject, workspace), checkPathName(paramProject, repoSlug)); err != nil {
 		return nil, err
 	}
 

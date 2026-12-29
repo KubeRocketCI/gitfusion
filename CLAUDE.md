@@ -60,7 +60,7 @@ internal/services/bitbucket/bitbucket.go — Bitbucket (no PipelineTrigger or Pi
 
 GitHub: the `token` is a GitHub App installation token; the user endpoints answer it with 403. Owners and repositories come from `GET /installation/repositories`. The installation repository list is cached once per GitServer; owner and name filters apply after the cache.
 
-Bitbucket: the `token` is the raw Atlassian API token, sent as Bearer in each call.
+Bitbucket: the `token` is the raw Atlassian API token, sent as Bearer in each call. Check each owner and repository name with `checkPathName` before the request: `go-bitbucket` does not escape them, and `url.PathEscape` keeps `.` and `..`.
 
 New operation: add one lookup in the multi-provider service that returns `gferrors.UnsupportedOperation(gitProvider, operationId)`; dispatch and `Check<Operation>` share it; the service passes `Check<Operation>` to `Resolve`. Optional capabilities (`PipelineTrigger`, `PipelineJobsProvider`) are separate interfaces found by type assertion.
 
