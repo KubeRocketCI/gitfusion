@@ -2,7 +2,6 @@ package bitbucket
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +27,8 @@ import (
 // A configurable API URL (e.g. settings.Url for Bitbucket Data Center): change this constant and newClient
 // (bitbucket.NewOAuthbearerTokenWithBaseUrlStr) together.
 const defaultBitbucketAPIURL = "https://api.bitbucket.org/2.0"
+
+const providerName = "Bitbucket"
 
 // bitbucketStatusCode returns the HTTP status code of a go-bitbucket *UnexpectedResponseStatusError
 // in the chain, or 0 for any other error. The library sets Status to the status line, e.g. "404 Not Found".
@@ -142,7 +143,7 @@ func (b *BitbucketService) GetRepository(
 	owner, repo string,
 	settings krci.GitServerSettings,
 ) (*models.Repository, error) {
-	if err := checkRepositoryPath(owner, repo); err != nil {
+	if err := common.CheckRepository(providerName, owner, repo); err != nil {
 		return nil, err
 	}
 
@@ -174,7 +175,7 @@ func (b *BitbucketService) ListRepositories(
 	settings krci.GitServerSettings,
 	listOptions models.ListOptions,
 ) ([]models.Repository, error) {
-	if err := checkPathName(paramOwner, account); err != nil {
+	if err := common.CheckOwner(providerName, account); err != nil {
 		return nil, err
 	}
 
@@ -286,7 +287,7 @@ func (b *BitbucketService) ListBranches(
 	settings krci.GitServerSettings,
 	_ models.ListOptions,
 ) ([]models.Branch, error) {
-	if err := checkRepositoryPath(owner, repo); err != nil {
+	if err := common.CheckRepository(providerName, owner, repo); err != nil {
 		return nil, err
 	}
 
@@ -385,7 +386,7 @@ func (b *BitbucketService) ListPullRequests(
 	settings krci.GitServerSettings,
 	opts models.PullRequestListOptions,
 ) (*models.PullRequestsResponse, error) {
-	if err := checkRepositoryPath(owner, repo); err != nil {
+	if err := common.CheckRepository(providerName, owner, repo); err != nil {
 		return nil, err
 	}
 
@@ -589,12 +590,8 @@ func (b *BitbucketService) ListPipelines(
 	settings krci.GitServerSettings,
 	opts models.PipelineListOptions,
 ) (*models.PipelinesResponse, error) {
-	workspace, repoSlug, err := common.SplitProject(project)
+	workspace, repoSlug, err := common.ProjectNames(providerName, project)
 	if err != nil {
-		return nil, err
-	}
-
-	if err := cmp.Or(checkPathName(paramProject, workspace), checkPathName(paramProject, repoSlug)); err != nil {
 		return nil, err
 	}
 

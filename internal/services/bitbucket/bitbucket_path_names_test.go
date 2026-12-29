@@ -11,6 +11,12 @@ import (
 	"github.com/KubeRocketCI/gitfusion/internal/models"
 )
 
+const (
+	paramOwner    = "owner"
+	paramRepoName = "repoName"
+	paramProject  = "project"
+)
+
 type bitbucketNamedCall struct {
 	name       string
 	path       string

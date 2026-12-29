@@ -390,7 +390,7 @@ func (c *getCounter) Get(
 //   - bitbucket-server: Bitbucket with a token.
 //
 // A request to these servers must not leave the test:
-//   - github-server: use only the routes that GitHub does not support. The other routes call the GitHub API.
+//   - github-server: use only the routes that GitHub does not support, or set GitHost to a local server.
 //   - bitbucket-server: set BITBUCKET_API_BASE_URL to a local server and use only the repository and branch
 //     routes. The other routes ignore the variable.
 //   - The other servers fail before a provider call.
@@ -612,6 +612,66 @@ func TestNewHTTPHandlerRefusesUnsafeBitbucketNames(t *testing.T) {
 			assert.NotContains(t, line.Error, "refs/tags")
 			assert.NotContains(t, line.Error, "t0ken")
 			assert.Zero(t, requests, "requests that reached the Bitbucket API")
+		})
+	}
+}
+
+func TestNewHTTPHandlerRefusesUnsafeGitHubNames(t *testing.T) {
+	const (
+		ownerDetail   = "Invalid value for parameter 'owner'."
+		nameDetail    = "Invalid value for parameter 'repoName'."
+		projectDetail = "Invalid value for parameter 'project'."
+	)
+
+	unsafeName := url.QueryEscape("se/cret?x=")
+
+	tests := []struct {
+		name   string
+		target string
+		detail string
+	}{
+		{"repository owner", "/api/v1/repository?repoName=r&owner=" + unsafeName, ownerDetail},
+		{"repository name", "/api/v1/repository?owner=o&repoName=" + unsafeName, nameDetail},
+		{"branches owner", "/api/v1/branches?repoName=r&owner=" + unsafeName, ownerDetail},
+		{"branches name", "/api/v1/branches?owner=o&repoName=" + unsafeName, nameDetail},
+		{"pull requests owner", "/api/v1/pull-requests?repoName=r&owner=" + unsafeName, ownerDetail},
+		{"pull requests name", "/api/v1/pull-requests?owner=o&repoName=" + unsafeName, nameDetail},
+		{"pipelines project", "/api/v1/pipelines?project=" + unsafeName, projectDetail},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				logs     bytes.Buffer
+				requests int
+			)
+
+			gitHubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			t.Cleanup(gitHubAPI.Close)
+
+			server, counter := newServiceBackedServer(t)
+
+			var gitServer codebaseApi.GitServer
+
+			key := client.ObjectKey{Namespace: fixtureNamespace, Name: githubServerName}
+			require.NoError(t, counter.Client.Get(t.Context(), key, &gitServer))
+
+			gitServer.Spec.GitHost = gitHubAPI.URL
+			require.NoError(t, counter.Update(t.Context(), &gitServer))
+
+			handler := NewHTTPHandler(newStrictHandler(server), newRequestLogRouter(&logs))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target+"&gitServer="+githubServerName, nil))
+
+			line := requireProblemResponse(t, rec, &logs, http.StatusBadRequest, tt.detail)
+			assert.NotContains(t, line.Error, "cret")
+			assert.NotContains(t, line.Error, "t0ken")
+			assert.Zero(t, requests, "requests that reached the GitHub API")
 		})
 	}
 }

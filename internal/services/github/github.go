@@ -14,6 +14,7 @@ import (
 	gferrors "github.com/KubeRocketCI/gitfusion/internal/errors"
 	"github.com/KubeRocketCI/gitfusion/internal/models"
 	"github.com/KubeRocketCI/gitfusion/internal/redirect"
+	"github.com/KubeRocketCI/gitfusion/internal/services/common"
 	"github.com/KubeRocketCI/gitfusion/internal/services/krci"
 	gfgithub "github.com/KubeRocketCI/gitfusion/pkg/github"
 )
@@ -53,6 +54,8 @@ const (
 	stateMerged = "merged"
 )
 
+const providerName = "GitHub"
+
 type GitHubProvider struct {
 	httpClient *http.Client
 }
@@ -73,12 +76,23 @@ func (g *GitHubProvider) newClient(settings krci.GitServerSettings) (*github.Cli
 	return client, nil
 }
 
+func (g *GitHubProvider) newRepositoryClient(
+	settings krci.GitServerSettings,
+	owner, repo string,
+) (*github.Client, error) {
+	if err := common.CheckRepository(providerName, owner, repo); err != nil {
+		return nil, err
+	}
+
+	return g.newClient(settings)
+}
+
 func (g *GitHubProvider) GetRepository(
 	ctx context.Context,
 	owner, repo string,
 	settings krci.GitServerSettings,
 ) (*models.Repository, error) {
-	client, err := g.newClient(settings)
+	client, err := g.newRepositoryClient(settings, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +202,7 @@ func (g *GitHubProvider) ListBranches(
 	settings krci.GitServerSettings,
 	_ models.ListOptions,
 ) ([]models.Branch, error) {
-	client, err := g.newClient(settings)
+	client, err := g.newRepositoryClient(settings, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +242,7 @@ func (g *GitHubProvider) ListPullRequests(
 	settings krci.GitServerSettings,
 	opts models.PullRequestListOptions,
 ) (*models.PullRequestsResponse, error) {
-	client, err := g.newClient(settings)
+	client, err := g.newRepositoryClient(settings, owner, repo)
 	if err != nil {
 		return nil, err
 	}
