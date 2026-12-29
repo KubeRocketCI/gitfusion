@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	codebaseApi "github.com/epam/edp-codebase-operator/v2/api/v1"
-	codebaseUtil "github.com/epam/edp-codebase-operator/v2/pkg/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -71,7 +70,7 @@ func newGitServer(name, provider string) *codebaseApi.GitServer {
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 		Spec: codebaseApi.GitServerSpec{
 			GitProvider: provider,
-			GitHost:     name + ".example.com",
+			URL:         "https://" + name + ".example.com",
 			SecretRef:   &codebaseApi.GitServerSecretRef{Name: name + "-secret"},
 		},
 	}
@@ -85,7 +84,7 @@ func newSecret(gitServerName string, data map[string][]byte) *corev1.Secret {
 }
 
 func tokenData() map[string][]byte {
-	return map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}
+	return map[string][]byte{"token": []byte("t0ken")}
 }
 
 func newWarmUpService(
