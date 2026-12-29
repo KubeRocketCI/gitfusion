@@ -83,9 +83,9 @@ func newGitServer(name, provider, host string) *codebaseApi.GitServer {
 	return &codebaseApi.GitServer{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 		Spec: codebaseApi.GitServerSpec{
-			GitProvider:      provider,
-			GitHost:          host,
-			NameSshKeySecret: tokenSecretName(name),
+			GitProvider: provider,
+			GitHost:     host,
+			SecretRef:   &codebaseApi.GitServerSecretRef{Name: tokenSecretName(name)},
 		},
 	}
 }
@@ -97,15 +97,11 @@ func newTokenSecret(gitServerName, token string) *corev1.Secret {
 	}
 }
 
-// newSSHKeySecret returns a Gerrit-style GitServer Secret: an SSH key pair and a user name, no token.
-func newSSHKeySecret(gitServerName string) *corev1.Secret {
+// newTokenlessSecret returns a GitServer Secret with a user name and no token.
+func newTokenlessSecret(gitServerName string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: tokenSecretName(gitServerName), Namespace: testNamespace},
-		Data: map[string][]byte{
-			codebaseUtil.PrivateSShKeyName: []byte("private-key"),
-			"id_rsa.pub":                   []byte("public-key"),
-			"username":                     []byte("ci-user"),
-		},
+		Data:       map[string][]byte{"username": []byte("ci-user")},
 	}
 }
 
@@ -147,16 +143,16 @@ func TestResolve_GitHubAPIURL(t *testing.T) {
 	}
 }
 
-func TestResolve_ReadsSecretNamedBySecretRef(t *testing.T) {
-	gs := newGitServer("github-app", codebaseApi.GitProviderGithub, "github.com")
-	gs.Spec.NameSshKeySecret = ""
-	gs.Spec.SecretRef = &codebaseApi.GitServerSecretRef{Name: tokenSecretName("github-app")}
-	svc, _ := newTestService(t, gs, newTokenSecret("github-app", "installation-token"))
+func TestResolve_WithoutSecretRefFailsAndReadsNoSecret(t *testing.T) {
+	gs, secret := gitServerFixture()
+	gs.Spec.SecretRef = nil
+	svc, cc := newTestService(t, gs, secret)
 
-	settings, err := svc.Resolve(context.Background(), "github-app", allowAll)
+	_, err := svc.Resolve(context.Background(), "gitlab", allowAll)
 
-	require.NoError(t, err)
-	assert.Equal(t, "installation-token", settings.Token)
+	require.EqualError(t, err, "GitServer gitlab has no secretRef: set spec.secretRef.name, see the GitServer status")
+	assert.NotErrorIs(t, err, gferrors.ErrNotFound)
+	assert.Zero(t, cc.secretGets)
 }
 
 func TestResolve_CachesAcrossCalls(t *testing.T) {
@@ -219,10 +215,21 @@ func TestResolve_PassesGitProviderToCheck(t *testing.T) {
 	assert.Equal(t, codebaseApi.GitProviderGitlab, got)
 }
 
+func TestResolve_UnsupportedCheckWinsOverMissingSecretRef(t *testing.T) {
+	gs := newGitServer("gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com")
+	gs.Spec.SecretRef = nil
+	svc, _ := newTestService(t, gs)
+	unsupported := gferrors.UnsupportedOperation("gerrit", "listRepositories")
+
+	_, err := svc.Resolve(context.Background(), "gerrit", func(string) error { return unsupported })
+
+	require.Same(t, unsupported, err)
+}
+
 func TestResolve_UnsupportedCheckReadsNoSecret(t *testing.T) {
 	svc, cc := newTestService(t,
 		newGitServer("gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com"),
-		newSSHKeySecret("gerrit"),
+		newTokenlessSecret("gerrit"),
 	)
 	unsupported := gferrors.UnsupportedOperation("gerrit", "listRepositories")
 
@@ -314,7 +321,7 @@ func TestResolve_SecretWithoutTokenFailsForEveryProvider(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			svc, _ := newTestService(t,
 				newGitServer("gs", provider, provider+".example.com"),
-				newSSHKeySecret("gs"),
+				newTokenlessSecret("gs"),
 			)
 
 			_, err := svc.Resolve(context.Background(), "gs", allowAll)
@@ -331,7 +338,7 @@ func TestGitServerNames_ListsGitServersInNamespaceWithoutReadingSecrets(t *testi
 		newGitServer("corp-gitlab", codebaseApi.GitProviderGitlab, "gitlab.example.com"),
 		newTokenSecret("corp-gitlab", "gl-t0ken"),
 		newGitServer("corp-gerrit", codebaseApi.GitProviderGerrit, "gerrit.example.com"),
-		newSSHKeySecret("corp-gerrit"),
+		newTokenlessSecret("corp-gerrit"),
 		otherNamespace,
 	)
 

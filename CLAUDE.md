@@ -56,7 +56,7 @@ internal/services/gitlab/gitlab.go    — implements all provider interfaces for
 internal/services/bitbucket/bitbucket.go — Bitbucket (no PipelineTrigger or PipelineJobsProvider)
 ```
 
-`internal/services/krci/gitserver.go` `Resolve` order: `GitServer` CR (from `edp-codebase-operator`) → support check → Secret `token`. The Secret is the one named by `secretRef`, or by `nameSshKeySecret` without `secretRef`. An unsupported operation never reads the Secret. The token is required for every provider. Cache: CR per name, token per Secret name, 60 s each (token rotation).
+`internal/services/krci/gitserver.go` `Resolve` order: `GitServer` CR (from `edp-codebase-operator`) → support check → Secret `token`. The Secret is the one named by `secretRef`. A supported operation on a GitServer without `secretRef` is a 500 and reads no Secret. An unsupported operation never reads the Secret. The token is required for every provider. Cache: CR per name, token per Secret name, 60 s each (token rotation).
 
 GitHub: the `token` is a GitHub App installation token; the user endpoints answer it with 403. Owners and repositories come from `GET /installation/repositories`. The installation repository list is cached once per GitServer; owner and name filters apply after the cache.
 

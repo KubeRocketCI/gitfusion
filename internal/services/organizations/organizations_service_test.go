@@ -70,9 +70,9 @@ func newGitServer(name, provider string) *codebaseApi.GitServer {
 	return &codebaseApi.GitServer{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 		Spec: codebaseApi.GitServerSpec{
-			GitProvider:      provider,
-			GitHost:          name + ".example.com",
-			NameSshKeySecret: name + "-secret",
+			GitProvider: provider,
+			GitHost:     name + ".example.com",
+			SecretRef:   &codebaseApi.GitServerSecretRef{Name: name + "-secret"},
 		},
 	}
 }
@@ -124,7 +124,7 @@ func TestOrganizationsService_WarmUp_SkipsUnsupportedLogsBrokenAndWarmsSupported
 	provider := &recordingProvider{}
 	svc, recorder := newWarmUpService(t, provider,
 		newGitServer("gerrit", codebaseApi.GitProviderGerrit),
-		newSecret("gerrit", map[string][]byte{codebaseUtil.PrivateSShKeyName: []byte("private-key")}),
+		newSecret("gerrit", map[string][]byte{"username": []byte("ci-user")}),
 		newGitServer("broken", codebaseApi.GitProviderGithub),
 		newGitServer("good", codebaseApi.GitProviderGitlab),
 		newSecret("good", tokenData()),

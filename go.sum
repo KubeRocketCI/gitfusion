@@ -14,8 +14,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/emicklei/go-restful/v3 v3.12.1 h1:PJMDIM/ak7btuL8Ex0iYET9hxM3CI2sjZtzpL63nKAU=
 github.com/emicklei/go-restful/v3 v3.12.1/go.mod h1:6n3XBCmQQb25CM2LCACGz8ukIrRry+4bhvbpWn3mrbc=
-github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261224131304-fe866b4a4d01 h1:mk4BusriUpMJKFXljhYVZRkM7r+j+RtqiJMUfWGDX+8=
-github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261224131304-fe866b4a4d01/go.mod h1:4d0uCg93oIcvfzZHFMRfGx8bQQ0IqMvdUrNTVC8uFpU=
+github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261229193215-216abaf76a14 h1:leEtlrF7Ux2bOkMf214l+ak3bMZKAu09PAmLj0XMqVY=
+github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261229193215-216abaf76a14/go.mod h1:j9En/UE0WtNckm8Dl9av95SxYX/83lId/mhS90OzNig=
 github.com/epam/edp-common v0.0.0-20230710145648-344bbce4120e h1:cr/PBxX6OCbfETuIOkl9MbkJoJZhltUJS0dNBioqmHU=
 github.com/epam/edp-common v0.0.0-20230710145648-344bbce4120e/go.mod h1:0SJsges/ohFjnJ5W59QpuQtkEzlOngYXULajmfnM6rw=
 github.com/evanphx/json-patch v0.5.2 h1:xVCHIVMUu1wtM/VkR9jVZ45N3FhZfYMMYGorLCR8P3k=

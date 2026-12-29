@@ -3,7 +3,7 @@ module github.com/KubeRocketCI/gitfusion
 go 1.27.3
 
 require (
-	github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261224131304-fe866b4a4d01
+	github.com/epam/edp-codebase-operator/v2 v2.3.0-95.0.20261229193215-216abaf76a14
 	github.com/epam/edp-common v0.0.0-20230710145648-344bbce4120e
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/go-chi/httplog/v2 v2.1.1

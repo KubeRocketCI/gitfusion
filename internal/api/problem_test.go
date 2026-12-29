@@ -358,6 +358,7 @@ const (
 	missingServerName        = "missing-server"
 	tokenlessServerName      = "tokenless-server"
 	bitbucketServerName      = "bitbucket-server"
+	noSecretRefServerName    = "no-secretref-server"
 )
 
 // getCounter counts Gets by object type.
@@ -382,11 +383,12 @@ func (c *getCounter) Get(
 }
 
 // newServiceBackedServer returns buildServer over a fake Kubernetes client that counts Gets. The client holds:
-//   - gerrit-server: Gerrit with an SSH-key Secret and no token;
+//   - gerrit-server: Gerrit with a Secret and no token;
 //   - gerrit-nosecret-server: Gerrit whose Secret is absent;
 //   - github-server: GitHub with a token;
 //   - broken-server: GitHub whose Secret is absent;
 //   - tokenless-server: GitHub whose Secret has no token;
+//   - no-secretref-server: GitHub without secretRef;
 //   - bitbucket-server: Bitbucket with a token.
 //
 // A request to these servers must not leave the test:
@@ -405,9 +407,9 @@ func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 		return &codebaseApi.GitServer{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: fixtureNamespace},
 			Spec: codebaseApi.GitServerSpec{
-				GitProvider:      provider,
-				GitHost:          name + ".example.com",
-				NameSshKeySecret: name + "-secret",
+				GitProvider: provider,
+				GitHost:     name + ".example.com",
+				SecretRef:   &codebaseApi.GitServerSecretRef{Name: name + "-secret"},
 			},
 		}
 	}
@@ -417,19 +419,19 @@ func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 			Data:       data,
 		}
 	}
-	sshKeyData := map[string][]byte{
-		codebaseUtil.PrivateSShKeyName: []byte("private-key"),
-		"id_rsa.pub":                   []byte("public-key"),
-		"username":                     []byte("ci-user"),
-	}
+	tokenlessData := map[string][]byte{"username": []byte("ci-user")}
+
+	noSecretRefServer := newGitServer(noSecretRefServerName, codebaseApi.GitProviderGithub)
+	noSecretRefServer.Spec.SecretRef = nil
 
 	counter := &getCounter{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		newGitServer(gerritServerName, codebaseApi.GitProviderGerrit), newSecret(gerritServerName, sshKeyData),
+		newGitServer(gerritServerName, codebaseApi.GitProviderGerrit), newSecret(gerritServerName, tokenlessData),
 		newGitServer(gerritNoSecretServerName, codebaseApi.GitProviderGerrit),
 		newGitServer(githubServerName, codebaseApi.GitProviderGithub),
 		newSecret(githubServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
 		newGitServer(brokenServerName, codebaseApi.GitProviderGithub),
-		newGitServer(tokenlessServerName, codebaseApi.GitProviderGithub), newSecret(tokenlessServerName, sshKeyData),
+		noSecretRefServer,
+		newGitServer(tokenlessServerName, codebaseApi.GitProviderGithub), newSecret(tokenlessServerName, tokenlessData),
 		newGitServer(bitbucketServerName, codebaseApi.GitProviderBitbucket),
 		newSecret(bitbucketServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
 	).Build()}
@@ -498,7 +500,7 @@ func TestNewHTTPHandlerServiceBackedErrorResponses(t *testing.T) {
 	tests := make([]testCase, 0, len(routes)*2)
 
 	for _, r := range routes {
-		tests = append(tests, unsupported("gerrit with an SSH-key secret", gerritServerName, "gerrit", r))
+		tests = append(tests, unsupported("gerrit with a secret", gerritServerName, "gerrit", r))
 		tests = append(tests, unsupported("gerrit without a secret", gerritNoSecretServerName, "gerrit", r))
 	}
 
@@ -527,6 +529,14 @@ func TestNewHTTPHandlerServiceBackedErrorResponses(t *testing.T) {
 			wantCause:  missingSecretCause,
 
 			wantSecretGets: 1,
+		},
+		testCase{
+			name:       "repositories git server without secretRef",
+			method:     http.MethodGet,
+			target:     repositoriesTarget + noSecretRefServerName,
+			wantStatus: http.StatusInternalServerError,
+			wantDetail: genericDetail,
+			wantCause:  "GitServer " + noSecretRefServerName + " has no secretRef",
 		},
 		testCase{
 			name:       "pull requests token provider without a token",
