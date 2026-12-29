@@ -28,7 +28,7 @@ type GitServerService struct {
 	namespace string
 
 	// gitServerCache caches the GitServer CR per name; fetch errors are not cached.
-	gitServerCache *sturdyc.Client[gitServer]
+	gitServerCache *sturdyc.Client[*codebaseApi.GitServer]
 	// tokenCache caches the provider token per Secret name; fetch errors are not cached.
 	tokenCache *sturdyc.Client[string]
 }
@@ -40,19 +40,11 @@ type GitServerSettings struct {
 	GitServerName string
 }
 
-// gitServer is the part of a GitServer CR that is readable without the Secret.
-type gitServer struct {
-	Name        string
-	GitProvider string
-	Url         string
-	SecretName  string
-}
-
 func NewGitServerService(k8sClinet client.Client, namespace string, opts ...sturdyc.Option) *GitServerService {
 	return &GitServerService{
 		k8sClinet:      k8sClinet,
 		namespace:      namespace,
-		gitServerCache: newCache[gitServer](opts...),
+		gitServerCache: newCache[*codebaseApi.GitServer](opts...),
 		tokenCache:     newCache[string](opts...),
 	}
 }
@@ -64,7 +56,8 @@ func newCache[T any](opts ...sturdyc.Option) *sturdyc.Client[T] {
 	return sturdyc.New[T](cacheCapacity, numShards, cacheTTL, evictionPercentage, opts...)
 }
 
-// Resolve returns the settings of the named GitServer. Order: GitServer CR → check(gitProvider) → Secret + token.
+// Resolve returns the settings of the named GitServer. Order: GitServer CR → check(gitProvider) → secretRef →
+// Secret + token.
 // A GitServer that does not exist yields an error matching gferrors.ErrNotFound; a missing Secret does not.
 // An error from check is returned unchanged and the Secret is not read.
 func (g *GitServerService) Resolve(
@@ -77,19 +70,24 @@ func (g *GitServerService) Resolve(
 		return GitServerSettings{}, err
 	}
 
-	if err = check(gs.GitProvider); err != nil {
+	if err = check(gs.Spec.GitProvider); err != nil {
 		return GitServerSettings{}, err
 	}
 
-	token, err := g.getToken(ctx, gs.SecretName)
+	secretName, err := gs.GetSecretName()
+	if err != nil {
+		return GitServerSettings{}, err
+	}
+
+	token, err := g.getToken(ctx, secretName)
 	if err != nil {
 		return GitServerSettings{}, err
 	}
 
 	return GitServerSettings{
-		Url:           gs.Url,
+		Url:           gitprovider.GetGitProviderAPIURL(gs),
 		Token:         token,
-		GitProvider:   gs.GitProvider,
+		GitProvider:   gs.Spec.GitProvider,
 		GitServerName: gs.Name,
 	}, nil
 }
@@ -105,37 +103,27 @@ func (g *GitServerService) GitServerNames(ctx context.Context) ([]string, error)
 
 	for i := range gitServerList.Items {
 		cr := &gitServerList.Items[i]
-		g.gitServerCache.Set(cr.Name, gitServerFromCR(cr))
+		g.gitServerCache.Set(cr.Name, cr)
 		names = append(names, cr.Name)
 	}
 
 	return names, nil
 }
 
-func (g *GitServerService) getGitServer(ctx context.Context, name string) (gitServer, error) {
-	return g.gitServerCache.GetOrFetch(ctx, name, func(ctx context.Context) (gitServer, error) {
+// getGitServer returns the cached object; callers must not modify it.
+func (g *GitServerService) getGitServer(ctx context.Context, name string) (*codebaseApi.GitServer, error) {
+	return g.gitServerCache.GetOrFetch(ctx, name, func(ctx context.Context) (*codebaseApi.GitServer, error) {
 		cr := &codebaseApi.GitServer{}
 		if err := g.k8sClinet.Get(ctx, client.ObjectKey{Name: name, Namespace: g.namespace}, cr); err != nil {
 			if apierrors.IsNotFound(err) {
-				return gitServer{}, fmt.Errorf("git server %s: %w: %w", name, gferrors.ErrNotFound, err)
+				return nil, fmt.Errorf("git server %s: %w: %w", name, gferrors.ErrNotFound, err)
 			}
 
-			return gitServer{}, err
+			return nil, err
 		}
 
-		return gitServerFromCR(cr), nil
+		return cr, nil
 	})
-}
-
-func gitServerFromCR(cr *codebaseApi.GitServer) gitServer {
-	secretName, _ := cr.GetSecretNameAndMode()
-
-	return gitServer{
-		Name:        cr.Name,
-		GitProvider: cr.Spec.GitProvider,
-		Url:         gitprovider.GetGitProviderAPIURL(cr),
-		SecretName:  secretName,
-	}
 }
 
 func (g *GitServerService) getToken(ctx context.Context, secretName string) (string, error) {
