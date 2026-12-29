@@ -14,7 +14,7 @@ func SplitProject(project string) (first, second string, err error) {
 	parts := strings.SplitN(project, "/", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return "", "", &gferrors.InvalidParamError{
-			Param: "project",
+			Param: paramProject,
 			Err:   fmt.Errorf("invalid project format %q: expected \"owner/repo\"", project),
 		}
 	}

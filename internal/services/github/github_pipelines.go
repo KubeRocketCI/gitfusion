@@ -26,7 +26,7 @@ func (g *GitHubProvider) ListPipelines(
 	settings krci.GitServerSettings,
 	opts models.PipelineListOptions,
 ) (*models.PipelinesResponse, error) {
-	owner, repo, err := common.SplitProject(project)
+	owner, repo, err := common.ProjectNames(providerName, project)
 	if err != nil {
 		return nil, err
 	}
