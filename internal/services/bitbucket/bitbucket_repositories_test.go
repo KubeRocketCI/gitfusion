@@ -97,13 +97,13 @@ func assertBitbucketError(t *testing.T, err error, tc bitbucketErrorCase) {
 	assert.NotErrorIs(t, err, gferrors.ErrUnauthorized)
 }
 
-// newBitbucketTestService returns the production service with every request redirected to mux.
-// It clears BITBUCKET_API_BASE_URL so go-bitbucket uses the Bitbucket Cloud paths mux serves.
-func newBitbucketTestService(t *testing.T, mux *http.ServeMux) *BitbucketService {
+// newBitbucketTestService returns the production service with every request redirected to handler.
+// It clears BITBUCKET_API_BASE_URL so go-bitbucket uses the Bitbucket Cloud paths.
+func newBitbucketTestService(t *testing.T, handler http.Handler) *BitbucketService {
 	t.Helper()
 	t.Setenv("BITBUCKET_API_BASE_URL", "")
 
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
 	svc := NewBitbucketProvider()

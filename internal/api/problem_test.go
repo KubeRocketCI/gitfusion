@@ -357,6 +357,7 @@ const (
 	brokenServerName         = "broken-server"
 	missingServerName        = "missing-server"
 	tokenlessServerName      = "tokenless-server"
+	bitbucketServerName      = "bitbucket-server"
 )
 
 // getCounter counts Gets by object type.
@@ -385,9 +386,14 @@ func (c *getCounter) Get(
 //   - gerrit-nosecret-server: Gerrit whose Secret is absent;
 //   - github-server: GitHub with a token;
 //   - broken-server: GitHub whose Secret is absent;
-//   - tokenless-server: GitHub whose Secret has no token.
+//   - tokenless-server: GitHub whose Secret has no token;
+//   - bitbucket-server: Bitbucket with a token.
 //
-// Every request routed to these servers fails before a provider call, so no request leaves the process.
+// A request to these servers must not leave the test:
+//   - github-server: use only the routes that GitHub does not support. The other routes call the GitHub API.
+//   - bitbucket-server: set BITBUCKET_API_BASE_URL to a local server and use only the repository and branch
+//     routes. The other routes ignore the variable.
+//   - The other servers fail before a provider call.
 func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 	t.Helper()
 
@@ -424,6 +430,8 @@ func newServiceBackedServer(t *testing.T) (*Server, *getCounter) {
 		newSecret(githubServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
 		newGitServer(brokenServerName, codebaseApi.GitProviderGithub),
 		newGitServer(tokenlessServerName, codebaseApi.GitProviderGithub), newSecret(tokenlessServerName, sshKeyData),
+		newGitServer(bitbucketServerName, codebaseApi.GitProviderBitbucket),
+		newSecret(bitbucketServerName, map[string][]byte{codebaseUtil.GitServerSecretTokenField: []byte("t0ken")}),
 	).Build()}
 
 	server, _ := buildServer(counter, fixtureNamespace)
@@ -553,6 +561,57 @@ func TestNewHTTPHandlerServiceBackedErrorResponses(t *testing.T) {
 			line := requireProblemResponse(t, rec, &logs, tt.wantStatus, tt.wantDetail)
 			assert.Contains(t, line.Error, tt.wantCause)
 			assert.Equal(t, tt.wantSecretGets, counter.secrets)
+		})
+	}
+}
+
+func TestNewHTTPHandlerRefusesUnsafeBitbucketNames(t *testing.T) {
+	const (
+		ownerDetail = "Invalid value for parameter 'owner'."
+		nameDetail  = "Invalid value for parameter 'repoName'."
+	)
+
+	unsafeName := url.QueryEscape("team/repo/refs/tags?x=")
+
+	tests := []struct {
+		name   string
+		target string
+		detail string
+	}{
+		{"repositories owner", "/api/v1/repositories?owner=" + unsafeName, ownerDetail},
+		{"repository owner", "/api/v1/repository?repoName=r&owner=" + unsafeName, ownerDetail},
+		{"repository name", "/api/v1/repository?owner=o&repoName=" + unsafeName, nameDetail},
+		{"branches owner", "/api/v1/branches?repoName=r&owner=" + unsafeName, ownerDetail},
+		{"branches name", "/api/v1/branches?owner=o&repoName=" + unsafeName, nameDetail},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				logs     bytes.Buffer
+				requests int
+			)
+
+			bitbucketAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+
+				_, _ = w.Write([]byte(`{"values":[]}`))
+			}))
+			t.Cleanup(bitbucketAPI.Close)
+			t.Setenv("BITBUCKET_API_BASE_URL", bitbucketAPI.URL)
+
+			server, _ := newServiceBackedServer(t)
+			handler := NewHTTPHandler(newStrictHandler(server), newRequestLogRouter(&logs))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(
+				http.MethodGet, tt.target+"&gitServer="+bitbucketServerName, nil,
+			))
+
+			line := requireProblemResponse(t, rec, &logs, http.StatusBadRequest, tt.detail)
+			assert.NotContains(t, line.Error, "refs/tags")
+			assert.NotContains(t, line.Error, "t0ken")
+			assert.Zero(t, requests, "requests that reached the Bitbucket API")
 		})
 	}
 }
